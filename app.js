@@ -25645,10 +25645,11 @@
       const preview = document.createElement("div");
       preview.className = "preview";
       const image = document.createElement("img");
-      observeCloudCover(image, p);
+      image.hidden = true;
       image.alt = "Prancha " + p.shortCode;
       image.loading = "lazy";
       preview.append(image);
+      observeCloudCover(preview, p);
       const body = document.createElement("div");
       body.className = "card-body";
       const code = document.createElement("div");
@@ -26411,8 +26412,11 @@
   var cloudCovers = /* @__PURE__ */ new Map();
   var cloudCoverObserver;
   var waitingCovers = /* @__PURE__ */ new WeakMap();
-  function observeCloudCover(image, project) {
-    image.hidden = true;
+  function observeCloudCover(container, project) {
+    if (typeof IntersectionObserver !== "function") {
+      void loadCloudCover(container, project);
+      return;
+    }
     cloudCoverObserver ??= new IntersectionObserver((entries) => {
       for (const { target, isIntersecting } of entries) {
         if (!isIntersecting) continue;
@@ -26421,8 +26425,8 @@
         if (item && target.isConnected) void loadCloudCover(target, item);
       }
     }, { rootMargin: "120px" });
-    waitingCovers.set(image.parentElement, project);
-    cloudCoverObserver.observe(image.parentElement);
+    waitingCovers.set(container, project);
+    cloudCoverObserver.observe(container);
   }
   async function loadCloudCover(container, project) {
     const image = container.querySelector("img");
