@@ -26475,10 +26475,12 @@
     }
     window.acervoStartup.ready();
     const gate = $("gate");
+    gate.classList.add("device-gate");
     const status = deviceLabel("Verificando libera\xE7\xE3o\u2026");
     status.setAttribute("role", "status");
     const code = deviceLabel("");
     const form = document.createElement("form");
+    form.className = "device-request-form";
     const name = document.createElement("input");
     name.required = true;
     name.minLength = 2;
@@ -26491,6 +26493,7 @@
     const employeeLabel = deviceLabel("Matr\xEDcula (opcional) ", "label");
     employeeLabel.append(employee);
     const submit = deviceLabel("Gerar solicita\xE7\xE3o", "button");
+    submit.className = "primary";
     form.append(nameLabel, employeeLabel, submit);
     const check = deviceLabel("Verificar libera\xE7\xE3o", "button");
     gate.replaceChildren(deviceLabel("Libera\xE7\xE3o deste aparelho", "h1"), status, code, form, check);
