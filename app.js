@@ -26230,41 +26230,13 @@
   }
   $("profile-open").hidden = true;
   $("install").hidden = true;
-  setupCloud();
+  startCloudAccess();
   var cloudUrl = "https://bwpdybwvaleeirxexdks.supabase.co";
   var publicKey2 = "sb_publishable_9XE96kSmkMVKgdOIxrnzvw_on764Ebn";
   var accessToken;
   var signedInEmail;
-  function setupCloudProfile() {
-    const button = $("profile-open");
-    const dialog = $("profile-dialog");
-    const title = document.createElement("h2");
-    title.textContent = "Meu acesso";
-    const account = document.createElement("p");
-    account.textContent = signedInEmail;
-    const close = document.createElement("button");
-    close.textContent = "Fechar";
-    close.onclick = () => dialog.close();
-    const logout = document.createElement("button");
-    logout.textContent = "Sair";
-    logout.onclick = () => {
-      accessToken = void 0;
-      signedInEmail = void 0;
-      dialog.close();
-      window.location.reload();
-    };
-    const actions = document.createElement("div");
-    actions.className = "actions";
-    actions.append(close, logout);
-    dialog.replaceChildren(title, account, actions);
-    button.textContent = "Meu acesso";
-    button.onclick = () => dialog.showModal();
-    button.hidden = false;
-  }
   function cloudRead(query) {
-    return fetch(cloudUrl + "/functions/v1/acervo-leitura" + query, {
-      headers: { apikey: publicKey2, authorization: "Bearer " + accessToken }
-    });
+    return deviceRequest(query);
   }
   function setupCloud() {
     const recovery = new URLSearchParams(location.hash.slice(1));
@@ -26281,7 +26253,7 @@
     gate.hidden = false;
     gate.replaceChildren();
     const title = document.createElement("h1");
-    title.textContent = "Entrar no acervo";
+    title.textContent = "Administra\xE7\xE3o do acervo";
     const form = document.createElement("form");
     const email = document.createElement("input");
     email.type = "email";
@@ -26336,8 +26308,7 @@
         const session = await response.json();
         accessToken = session.access_token;
         signedInEmail = session.user?.email ?? email.value.trim();
-        await prepareApp();
-        setupCloudProfile();
+        await renderDeviceAdmin();
       } catch (error) {
         accessToken = void 0;
         status.textContent = error.message;
@@ -26470,5 +26441,191 @@
       await task.destroy().catch(() => {
       });
     }
+  }
+  var deviceEndpoint = cloudUrl + "/functions/v1/acervo-aparelhos";
+  var deviceKey = "acervo-device-token-v1";
+  function deviceSecret() {
+    let value = localStorage.getItem(deviceKey);
+    if (/^[a-f0-9]{64}$/.test(value ?? "")) return value;
+    value = Array.from(crypto.getRandomValues(new Uint8Array(32)), (v) => v.toString(16).padStart(2, "0")).join("");
+    localStorage.setItem(deviceKey, value);
+    return value;
+  }
+  function deviceRequest(query, body, admin = false) {
+    const headers = { apikey: publicKey2 };
+    if (admin) headers.authorization = "Bearer " + accessToken;
+    else headers["x-device-token"] = deviceSecret();
+    if (body) headers["content-type"] = "application/json";
+    return fetch(deviceEndpoint + query, { headers, method: body ? "POST" : "GET", body: body && JSON.stringify(body) });
+  }
+  async function deviceResult(response) {
+    const data = await response.json();
+    if (!response.ok) throw Error(data.error || "O servi\xE7o de libera\xE7\xE3o n\xE3o respondeu.");
+    return data;
+  }
+  function deviceLabel(text, tag = "p") {
+    const element = document.createElement(tag);
+    element.textContent = text;
+    return element;
+  }
+  async function startCloudAccess() {
+    if (location.pathname.endsWith("/admin.html") || new URLSearchParams(location.hash.slice(1)).get("type") === "recovery") {
+      setupCloud();
+      return;
+    }
+    window.acervoStartup.ready();
+    const gate = $("gate");
+    const status = deviceLabel("Verificando libera\xE7\xE3o\u2026");
+    status.setAttribute("role", "status");
+    const code = deviceLabel("");
+    const form = document.createElement("form");
+    const name = document.createElement("input");
+    name.required = true;
+    name.minLength = 2;
+    name.maxLength = 100;
+    name.autocomplete = "name";
+    const employee = document.createElement("input");
+    employee.maxLength = 40;
+    const nameLabel = deviceLabel("Nome ", "label");
+    nameLabel.append(name);
+    const employeeLabel = deviceLabel("Matr\xEDcula (opcional) ", "label");
+    employeeLabel.append(employee);
+    const submit = deviceLabel("Gerar solicita\xE7\xE3o", "button");
+    form.append(nameLabel, employeeLabel, submit);
+    const check = deviceLabel("Verificar libera\xE7\xE3o", "button");
+    gate.replaceChildren(deviceLabel("Libera\xE7\xE3o deste aparelho", "h1"), status, code, form, check);
+    gate.hidden = false;
+    form.hidden = true;
+    let checking = false;
+    let shown = false;
+    let pendingCode = "";
+    const apply = async (state) => {
+      if (state.state === "approved") {
+        if (!shown) {
+          await prepareApp();
+          shown = true;
+          const profileButton = $("profile-open");
+          profile.name = state.name || "Meu acesso";
+          profileButton.textContent = profile.name;
+          const dialog = $("profile-dialog");
+          const close = deviceLabel("Fechar", "button");
+          close.onclick = () => dialog.close();
+          dialog.replaceChildren(deviceLabel("Meu acesso", "h2"), deviceLabel(profile.name), deviceLabel("Aparelho liberado"), close);
+          profileButton.onclick = () => dialog.showModal();
+          profileButton.hidden = false;
+        }
+        return;
+      }
+      if (shown) {
+        closeProject();
+        $("catalog").hidden = true;
+        $("profile-open").hidden = true;
+        if ($("profile-dialog").open) $("profile-dialog").close();
+        projects = [];
+        cloudCovers.clear();
+        shown = false;
+      }
+      gate.hidden = false;
+      form.hidden = state.state !== "unregistered";
+      check.hidden = state.state === "unregistered";
+      status.textContent = state.state === "blocked" ? "Aparelho bloqueado. Procure a administra\xE7\xE3o." : state.state === "pending" ? "Mostre o c\xF3digo \xE0 administra\xE7\xE3o e aguarde a libera\xE7\xE3o." : "Informe seu nome para solicitar a libera\xE7\xE3o deste aparelho.";
+      pendingCode = state.code || "";
+      code.textContent = pendingCode ? "C\xF3digo: " + pendingCode : "";
+    };
+    async function refresh() {
+      if (checking) return;
+      checking = true;
+      try {
+        await apply(await deviceResult(await deviceRequest("?action=device")));
+      } catch (error) {
+        status.textContent = error.message;
+        if (!shown) {
+          gate.hidden = false;
+          check.hidden = false;
+        }
+      } finally {
+        checking = false;
+      }
+    }
+    check.onclick = refresh;
+    form.onsubmit = async (event) => {
+      event.preventDefault();
+      if (checking) return;
+      checking = true;
+      submit.disabled = true;
+      try {
+        await apply(await deviceResult(await deviceRequest("?action=register", {
+          name: name.value,
+          employee_number: employee.value
+        })));
+      } catch (error) {
+        status.textContent = error.message;
+      } finally {
+        checking = false;
+        submit.disabled = false;
+      }
+    };
+    await refresh();
+    setInterval(() => {
+      if (!document.hidden) void refresh();
+    }, 3e4);
+  }
+  async function renderDeviceAdmin() {
+    const rows = await deviceResult(await deviceRequest("?action=admin", void 0, true));
+    const gate = $("gate");
+    const status = deviceLabel("");
+    status.setAttribute("role", "status");
+    const reload = deviceLabel("Atualizar solicita\xE7\xF5es", "button");
+    const refresh = async () => {
+      try {
+        await renderDeviceAdmin();
+      } catch (error) {
+        status.textContent = error.message;
+      }
+    };
+    reload.onclick = refresh;
+    const logout = deviceLabel("Sair", "button");
+    logout.onclick = () => {
+      accessToken = void 0;
+      setupCloud();
+    };
+    const search = document.createElement("input");
+    search.type = "search";
+    search.placeholder = "Buscar nome, matr\xEDcula ou c\xF3digo";
+    search.setAttribute("aria-label", search.placeholder);
+    const list = document.createElement("div");
+    const states = { pending: "Pendente", approved: "Liberado", blocked: "Bloqueado" };
+    function draw() {
+      list.replaceChildren();
+      const value = search.value.trim().toLowerCase();
+      const filtered = rows.filter((row) => [row.name, row.employee_number, row.code, states[row.state]].some((field) => String(field ?? "").toLowerCase().includes(value)));
+      if (!filtered.length) list.append(deviceLabel("Nenhum aparelho encontrado."));
+      for (const row of filtered) {
+        const card = document.createElement("article");
+        const details = deviceLabel("C\xF3digo " + row.code + (row.employee_number ? " \xB7 Matr\xEDcula " + row.employee_number : ""));
+        card.append(deviceLabel(row.name + " \xB7 " + states[row.state], "h2"), details);
+        for (const [state, label] of [["approved", "Liberar aparelho"], ["blocked", "Bloquear"]]) {
+          if (row.state === state) continue;
+          const button = deviceLabel(label, "button");
+          button.onclick = async () => {
+            if (!confirm(label + " para " + row.name + "?")) return;
+            for (const item of card.querySelectorAll("button")) item.disabled = true;
+            try {
+              await deviceResult(await deviceRequest("?action=admin", { id: row.id, state }, true));
+              await renderDeviceAdmin();
+            } catch (error) {
+              status.textContent = error.message;
+              for (const item of card.querySelectorAll("button")) item.disabled = false;
+            }
+          };
+          card.append(button);
+        }
+        list.append(card);
+      }
+    }
+    search.oninput = draw;
+    gate.replaceChildren(deviceLabel("Controle de aparelhos", "h1"), search, reload, logout, status, list);
+    gate.hidden = false;
+    draw();
   }
 })();
