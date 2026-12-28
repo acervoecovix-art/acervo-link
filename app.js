@@ -25684,6 +25684,10 @@
     previewFrame = null;
   }
   function previewModel(project) {
+    if (!offlineCatalog) {
+      void previewCloudModel(project);
+      return;
+    }
     clearModelPreview();
     if (!project.model) return;
     const preview = document.createElement("iframe");
@@ -26332,6 +26336,28 @@
       if (selected === project) hint.textContent = "\u2922 Abrir PDF \xB7 Pr\xE9via indispon\xEDvel";
     }
   }
+  async function coverUrl(project, kind) {
+    const response = await cloudRead("?" + new URLSearchParams({ code: project.shortCode, asset: kind }));
+    if (!response.ok) throw Error("Miniatura indispon\xEDvel.");
+    return (await response.json()).url;
+  }
+  async function previewCloudModel(project) {
+    clearModelPreview();
+    const slot = $("model-preview-space");
+    slot.replaceChildren();
+    if (!project.model) return;
+    try {
+      const url = await coverUrl(project, "cover-model");
+      if (selected !== project) return;
+      const image = document.createElement("img");
+      image.className = "cloud-model-cover";
+      image.alt = "Pr\xE9via do modelo 3D";
+      image.src = url;
+      image.onerror = () => image.remove();
+      slot.replaceChildren(image);
+    } catch {
+    }
+  }
   var cloudCovers = /* @__PURE__ */ new Map();
   var cloudCoverObserver;
   var waitingCovers = /* @__PURE__ */ new WeakMap();
@@ -26370,6 +26396,7 @@
     }
   }
   async function renderCloudCover(project, maxSize = 700) {
+    if (!offlineCatalog && navigator.onLine) return coverUrl(project, "cover-pdf");
     const bytes2 = await readLocal(project.pdf);
     __webpack_exports__GlobalWorkerOptions.workerSrc = new URL("pdfworker.js", location.href).href;
     const task = __webpack_exports__getDocument({
