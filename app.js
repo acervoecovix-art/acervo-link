@@ -26233,6 +26233,33 @@
   var cloudUrl = "https://bwpdybwvaleeirxexdks.supabase.co";
   var publicKey2 = "sb_publishable_9XE96kSmkMVKgdOIxrnzvw_on764Ebn";
   var accessToken;
+  var signedInEmail;
+  function setupCloudProfile() {
+    const button = $("profile-open");
+    const dialog = $("profile-dialog");
+    const title = document.createElement("h2");
+    title.textContent = "Meu acesso";
+    const account = document.createElement("p");
+    account.textContent = signedInEmail;
+    const close = document.createElement("button");
+    close.textContent = "Fechar";
+    close.onclick = () => dialog.close();
+    const logout = document.createElement("button");
+    logout.textContent = "Sair";
+    logout.onclick = () => {
+      accessToken = void 0;
+      signedInEmail = void 0;
+      dialog.close();
+      window.location.reload();
+    };
+    const actions = document.createElement("div");
+    actions.className = "actions";
+    actions.append(close, logout);
+    dialog.replaceChildren(title, account, actions);
+    button.textContent = "Meu acesso";
+    button.onclick = () => dialog.showModal();
+    button.hidden = false;
+  }
   function cloudRead(query) {
     return fetch(cloudUrl + "/functions/v1/acervo-leitura" + query, {
       headers: { apikey: publicKey2, authorization: "Bearer " + accessToken }
@@ -26305,8 +26332,11 @@
           body: JSON.stringify({ email: email.value, password: password.value })
         });
         if (!response.ok) throw Error("Confira o e-mail e a senha.");
-        accessToken = (await response.json()).access_token;
+        const session = await response.json();
+        accessToken = session.access_token;
+        signedInEmail = session.user?.email ?? email.value.trim();
         await prepareApp();
+        setupCloudProfile();
       } catch (error) {
         accessToken = void 0;
         status.textContent = error.message;
