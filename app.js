@@ -26245,6 +26245,8 @@
       showPasswordReset(token);
       return;
     }
+    const expired = recovery.get("error_code") === "otp_expired";
+    if (recovery.has("error")) history.replaceState(null, "", location.pathname + location.search);
     window.acervoStartup.ready();
     const gate = $("gate");
     gate.hidden = false;
@@ -26268,7 +26270,28 @@
     submit.textContent = "Entrar";
     const status = document.createElement("p");
     status.setAttribute("role", "status");
-    form.append(email, password, submit, status);
+    if (expired) status.textContent = "O link de recupera\xE7\xE3o est\xE1 inv\xE1lido ou expirou. Solicite um novo.";
+    const recover = document.createElement("button");
+    recover.type = "button";
+    recover.textContent = "Esqueci minha senha";
+    recover.onclick = async () => {
+      if (!email.reportValidity()) return;
+      recover.disabled = true;
+      status.textContent = "Solicitando novo link\u2026";
+      try {
+        const response = await fetch(cloudUrl + "/auth/v1/recover", {
+          method: "POST",
+          headers: { apikey: publicKey2, "content-type": "application/json" },
+          body: JSON.stringify({ email: email.value.trim() })
+        });
+        status.textContent = response.ok ? "Confira seu e-mail e abra o link mais recente." : response.status === 429 ? "Aguarde um pouco antes de solicitar outro link." : "N\xE3o foi poss\xEDvel solicitar a recupera\xE7\xE3o agora.";
+      } catch {
+        status.textContent = "Confira sua conex\xE3o e tente novamente.";
+      } finally {
+        recover.disabled = false;
+      }
+    };
+    form.append(email, password, submit, recover, status);
     gate.append(title, form);
     form.onsubmit = async (event) => {
       event.preventDefault();
