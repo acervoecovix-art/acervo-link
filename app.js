@@ -26238,6 +26238,13 @@
     });
   }
   function setupCloud() {
+    const recovery = new URLSearchParams(location.hash.slice(1));
+    if (recovery.get("type") === "recovery" && recovery.get("access_token")) {
+      const token = recovery.get("access_token");
+      history.replaceState(null, "", location.pathname + location.search);
+      showPasswordReset(token);
+      return;
+    }
     window.acervoStartup.ready();
     const gate = $("gate");
     gate.hidden = false;
@@ -26278,6 +26285,46 @@
         await prepareApp();
       } catch (error) {
         accessToken = void 0;
+        status.textContent = error.message;
+      } finally {
+        password.value = "";
+        submit.disabled = false;
+      }
+    };
+  }
+  function showPasswordReset(token) {
+    window.acervoStartup.ready();
+    const gate = $("gate");
+    gate.hidden = false;
+    const form = document.createElement("form");
+    const title = document.createElement("h1");
+    title.textContent = "Redefinir senha do acervo";
+    const label = document.createElement("label");
+    label.textContent = "Nova senha";
+    const password = document.createElement("input");
+    password.type = "password";
+    password.autocomplete = "new-password";
+    password.required = true;
+    password.minLength = 12;
+    label.append(password);
+    const submit = document.createElement("button");
+    submit.textContent = "Salvar nova senha";
+    const status = document.createElement("p");
+    status.setAttribute("role", "status");
+    form.append(label, submit, status);
+    gate.replaceChildren(title, form);
+    form.onsubmit = async (event) => {
+      event.preventDefault();
+      submit.disabled = true;
+      try {
+        const response = await fetch(cloudUrl + "/auth/v1/user", {
+          method: "PUT",
+          headers: { apikey: publicKey2, authorization: "Bearer " + token, "content-type": "application/json" },
+          body: JSON.stringify({ password: password.value })
+        });
+        if (!response.ok) throw Error("N\xE3o foi poss\xEDvel atualizar. Confira a senha ou pe\xE7a um novo link.");
+        setupCloud();
+      } catch (error) {
         status.textContent = error.message;
       } finally {
         password.value = "";
