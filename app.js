@@ -25645,7 +25645,7 @@
       const preview = document.createElement("div");
       preview.className = "preview";
       const image = document.createElement("img");
-      image.src = p.thumbnail || "logo.png";
+      observeCloudCover(image, p);
       image.alt = "Prancha " + p.shortCode;
       image.loading = "lazy";
       preview.append(image);
@@ -26398,35 +26398,72 @@
     image.hidden = true;
     const hint = $("open-pdf").querySelector(".sheet-hint");
     hint.textContent = "Carregando pr\xE9via da prancha\u2026";
-    let task;
     try {
-      const bytes2 = await readLocal(project.pdf);
+      const thumbnail = await renderCloudCover(project, 1200);
       if (selected !== project) return;
-      __webpack_exports__GlobalWorkerOptions.workerSrc = new URL("pdfworker.js", location.href).href;
-      task = __webpack_exports__getDocument({
-        data: new Uint8Array(bytes2),
-        isEvalSupported: false,
-        useSystemFonts: true,
-        useWorkerFetch: false,
-        StandardFontDataFactory: EmbeddedFonts
-      });
-      const documentPdf = await task.promise;
-      if (selected !== project) return;
-      const page2 = await documentPdf.getPage(1);
-      const original = page2.getViewport({ scale: 1 });
-      const viewport = page2.getViewport({ scale: Math.min(1200 / original.width, 1200 / original.height) });
-      const canvas = document.createElement("canvas");
-      canvas.width = Math.ceil(viewport.width);
-      canvas.height = Math.ceil(viewport.height);
-      await page2.render({ canvasContext: canvas.getContext("2d"), viewport }).promise;
-      if (selected !== project) return;
-      image.src = canvas.toDataURL("image/png");
+      image.src = thumbnail;
       image.hidden = false;
       hint.textContent = "\u2922 Toque para ampliar o desenho";
     } catch {
       if (selected === project) hint.textContent = "\u2922 Abrir PDF \xB7 Pr\xE9via indispon\xEDvel";
+    }
+  }
+  var cloudCovers = /* @__PURE__ */ new Map();
+  var cloudCoverObserver;
+  var waitingCovers = /* @__PURE__ */ new WeakMap();
+  function observeCloudCover(image, project) {
+    image.hidden = true;
+    cloudCoverObserver ??= new IntersectionObserver((entries) => {
+      for (const { target, isIntersecting } of entries) {
+        if (!isIntersecting) continue;
+        cloudCoverObserver.unobserve(target);
+        const item = waitingCovers.get(target);
+        if (item && target.isConnected) void loadCloudCover(target, item);
+      }
+    }, { rootMargin: "120px" });
+    waitingCovers.set(image.parentElement, project);
+    cloudCoverObserver.observe(image.parentElement);
+  }
+  async function loadCloudCover(container, project) {
+    const image = container.querySelector("img");
+    if (!image) return;
+    let promise = cloudCovers.get(project.id);
+    if (!promise) {
+      promise = renderCloudCover(project);
+      cloudCovers.set(project.id, promise);
+    }
+    try {
+      const thumbnail = await promise;
+      if (!image.isConnected) return;
+      image.src = thumbnail;
+      image.hidden = false;
+    } catch {
+      cloudCovers.delete(project.id);
+      if (container.isConnected) container.textContent = "Pr\xE9via indispon\xEDvel";
+    }
+  }
+  async function renderCloudCover(project, maxSize = 700) {
+    const bytes2 = await readLocal(project.pdf);
+    __webpack_exports__GlobalWorkerOptions.workerSrc = new URL("pdfworker.js", location.href).href;
+    const task = __webpack_exports__getDocument({
+      data: new Uint8Array(bytes2),
+      isEvalSupported: false,
+      useSystemFonts: true,
+      useWorkerFetch: false,
+      StandardFontDataFactory: EmbeddedFonts
+    });
+    try {
+      const pdf2 = await task.promise;
+      const page2 = await pdf2.getPage(1);
+      const original = page2.getViewport({ scale: 1 });
+      const viewport = page2.getViewport({ scale: Math.min(maxSize / original.width, maxSize / original.height) });
+      const canvas = document.createElement("canvas");
+      canvas.width = Math.ceil(viewport.width);
+      canvas.height = Math.ceil(viewport.height);
+      await page2.render({ canvasContext: canvas.getContext("2d"), viewport }).promise;
+      return canvas.toDataURL("image/png");
     } finally {
-      if (task) await task.destroy().catch(() => {
+      await task.destroy().catch(() => {
       });
     }
   }
