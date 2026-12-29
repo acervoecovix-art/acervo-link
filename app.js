@@ -26472,11 +26472,22 @@
   }
   var deviceEndpoint = cloudUrl + "/functions/v1/acervo-aparelhos";
   var deviceKey = "acervo-device-token-v1";
+  var installCookie = "__Secure-acervo-install-v1";
+  function isInstalledAcervo() {
+    return navigator.standalone === true || window.matchMedia("(display-mode: standalone)").matches;
+  }
+  function prepareInstalledAccess() {
+    if (isInstalledAcervo() || location.protocol !== "https:") return;
+    try {
+      document.cookie = installCookie + "=" + deviceSecret() + "; Path=/acervo-link/; Max-Age=900; Secure; SameSite=Strict";
+    } catch {
+    }
+  }
   function setupCloudInstall() {
     const button = $("install");
     const standalone = window.matchMedia("(display-mode: standalone)");
     const update = () => {
-      button.hidden = standalone.matches || navigator.standalone === true || location.pathname.endsWith("/admin.html");
+      button.hidden = isInstalledAcervo() || location.pathname.endsWith("/admin.html");
     };
     update();
     standalone.addEventListener?.("change", update);
@@ -26487,8 +26498,16 @@
   function deviceSecret() {
     let value = localStorage.getItem(deviceKey);
     if (/^[a-f0-9]{64}$/.test(value ?? "")) return value;
-    value = Array.from(crypto.getRandomValues(new Uint8Array(32)), (v) => v.toString(16).padStart(2, "0")).join("");
+    if (isInstalledAcervo()) {
+      const installValue = document.cookie.split("; ").find((entry) => entry.startsWith(installCookie + "="))?.slice(installCookie.length + 1);
+      if (/^[a-f0-9]{64}$/.test(installValue ?? "")) value = installValue;
+    }
+    value ??= "";
+    if (!/^[a-f0-9]{64}$/.test(value)) {
+      value = Array.from(crypto.getRandomValues(new Uint8Array(32)), (v) => v.toString(16).padStart(2, "0")).join("");
+    }
     localStorage.setItem(deviceKey, value);
+    if (isInstalledAcervo()) document.cookie = installCookie + "=; Path=/acervo-link/; Max-Age=0; Secure; SameSite=Strict";
     return value;
   }
   function deviceRequest(query, body, admin = false) {
@@ -26555,7 +26574,10 @@
     let pendingCode = "";
     const apply = async (state) => {
       if (state.state === "approved") {
-        if (!offlineCatalog) await recordDeviceLease(state);
+        if (!offlineCatalog) {
+          prepareInstalledAccess();
+          await recordDeviceLease(state);
+        }
         if (!shown) {
           await prepareApp();
           shown = true;
@@ -26571,6 +26593,7 @@
         }
         return;
       }
+      document.cookie = installCookie + "=; Path=/acervo-link/; Max-Age=0; Secure; SameSite=Strict";
       await invalidateOfflineAccess();
       if (shown) {
         closeProject();
