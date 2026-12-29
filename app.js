@@ -26510,14 +26510,14 @@
     if (isInstalledAcervo()) document.cookie = installCookie + "=; Path=/acervo-link/; Max-Age=0; Secure; SameSite=Strict";
     return value;
   }
-  function deviceRequest(query, body, admin = false) {
+  function deviceRequest(query, body, admin = false, signal) {
     const url = new URL(deviceEndpoint);
     url.search = query;
     const headers = { apikey: publicKey2 };
     if (admin) headers.authorization = "Bearer " + accessToken;
     else headers["x-device-token"] = deviceSecret();
     if (body) headers["content-type"] = "application/json";
-    const options = { headers, method: body ? "POST" : "GET" };
+    const options = { headers, method: body ? "POST" : "GET", signal };
     if (body) options.body = JSON.stringify(body);
     return fetch(url.href, options);
   }
@@ -26531,6 +26531,22 @@
     const data = await response.json().catch(() => null);
     if (!response.ok || !data) throw Error(data?.error || "O servi\xE7o de libera\xE7\xE3o n\xE3o respondeu.");
     return data;
+  }
+  async function checkCloudDevice() {
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), 6e3);
+      let response;
+      try {
+        response = await deviceRequest("?action=device", void 0, false, controller.signal);
+      } catch {
+      } finally {
+        clearTimeout(timeout);
+      }
+      if (response && response.status < 500) return deviceResult(response);
+      if (attempt === 0) await new Promise((resolve) => setTimeout(resolve, 750));
+    }
+    throw Error("N\xE3o foi poss\xEDvel consultar a libera\xE7\xE3o. Confira a conex\xE3o e tente novamente.");
   }
   function deviceLabel(text, tag = "p") {
     const element = document.createElement(tag);
@@ -26638,7 +26654,7 @@
         }
         let state;
         try {
-          state = await deviceResult(await deviceRequest("?action=device"));
+          state = await checkCloudDevice();
         } catch {
           throw Error("N\xE3o foi poss\xEDvel consultar a libera\xE7\xE3o. Confira a conex\xE3o e tente novamente.");
         }
