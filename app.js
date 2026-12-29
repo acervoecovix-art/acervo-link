@@ -26628,6 +26628,7 @@
             shown = false;
             await apply(cached);
           }
+          window.acervoStartup.ready();
           return;
         }
         if (offlineCatalog) {
@@ -26643,18 +26644,14 @@
         }
         try {
           await apply(state);
+          window.acervoStartup.ready();
         } catch {
           throw Error("Aparelho liberado, mas o cat\xE1logo n\xE3o carregou. Tente novamente.");
         }
       } catch (error) {
         if (!shown) {
-          title.textContent = "Conex\xE3o com o acervo";
-          status.textContent = error.message;
-          code.textContent = "";
-          form.hidden = true;
-          gate.hidden = false;
-          check.textContent = "Tentar novamente";
-          check.hidden = false;
+          window.acervoStartup.begin();
+          window.acervoStartup.fail(error.message);
         }
       } finally {
         checking = false;
@@ -26679,7 +26676,6 @@
       }
     };
     await refresh();
-    window.acervoStartup.ready();
     window.addEventListener("online", refresh);
     window.addEventListener("offline", refresh);
     window.addEventListener("pageshow", refresh);
