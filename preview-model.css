@@ -25,3 +25,12 @@
   height: 100%;
   object-fit: contain;
 }
+
+.model-preview-status {
+  display: grid;
+  place-items: center;
+  height: 100%;
+  padding: 1rem;
+  text-align: center;
+  color: #d0ecf4;
+}

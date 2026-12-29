@@ -25682,6 +25682,7 @@
   function clearModelPreview() {
     previewFrame?.remove();
     previewFrame = null;
+    $("model-preview-space").replaceChildren();
   }
   function previewModel(project) {
     if (!offlineCatalog) {
@@ -25690,6 +25691,19 @@
     }
     clearModelPreview();
     if (!project.model) return;
+    if (project.modelCover) {
+      const image = document.createElement("img");
+      image.className = "cloud-model-cover";
+      image.alt = "Pr\xE9via do modelo 3D";
+      image.onload = () => {
+        if (project === selected) $("model-preview-space").replaceChildren(image);
+      };
+      image.onerror = () => {
+        if (project === selected) $("model-preview-space").textContent = "Toque para abrir o modelo 3D";
+      };
+      image.src = project.modelCover;
+      return;
+    }
     const preview = document.createElement("iframe");
     preview.className = "local-model-preview";
     preview.title = "Pr\xE9via do modelo 3D";
@@ -25772,6 +25786,7 @@
     $("sheet").src = p.thumbnail || "logo.png";
     previewModel(p);
     previewCloudSheet(p);
+    recordCloudUsage(p, "open");
     $("sheet").alt = "Prancha " + p.shortCode;
     $("model-title").textContent = p.shortCode + " \xB7 Modelo 3D";
     document.querySelector(".asset-actions").hidden = !p.model;
@@ -26329,8 +26344,7 @@
     try {
       const thumbnail = await renderCloudCover(project, 1200);
       if (selected !== project) return;
-      image.src = thumbnail;
-      image.hidden = false;
+      if (!await showCloudImage(image, thumbnail, () => selected === project)) return;
       hint.textContent = "\u2922 Toque para ampliar o desenho";
     } catch {
       if (selected === project) hint.textContent = "\u2922 Abrir PDF \xB7 Pr\xE9via indispon\xEDvel";
@@ -26339,23 +26353,59 @@
   async function coverUrl(project, kind) {
     const response = await cloudRead("?" + new URLSearchParams({ code: project.shortCode, asset: kind }));
     if (!response.ok) throw Error("Miniatura indispon\xEDvel.");
-    return (await response.json()).url;
+    const { url } = await response.json();
+    if (typeof url !== "string" || new URL(url).origin !== cloudUrl) {
+      throw Error("Endere\xE7o da miniatura inv\xE1lido.");
+    }
+    const image = await fetch(url, { cache: "no-store", redirect: "error" });
+    if (!image.ok || !/^image\//i.test(image.headers.get("content-type") || "")) {
+      throw Error("Miniatura indispon\xEDvel.");
+    }
+    return image.blob();
+  }
+  async function showCloudImage(image, source, isCurrent) {
+    const objectUrl = source instanceof Blob ? URL.createObjectURL(source) : null;
+    try {
+      if (!isCurrent()) return false;
+      const probe = new Image();
+      const loaded = new Promise((resolve, reject) => {
+        probe.onload = resolve;
+        probe.onerror = reject;
+      });
+      probe.src = objectUrl || source;
+      await loaded;
+      if (!isCurrent()) return false;
+      if (objectUrl) {
+        const release = () => URL.revokeObjectURL(objectUrl);
+        image.addEventListener("load", release, { once: true });
+        image.addEventListener("error", release, { once: true });
+      }
+      image.loading = "eager";
+      image.hidden = false;
+      image.src = probe.src;
+      return true;
+    } finally {
+      if (objectUrl && image.src !== objectUrl) URL.revokeObjectURL(objectUrl);
+    }
   }
   async function previewCloudModel(project) {
     clearModelPreview();
     const slot = $("model-preview-space");
     slot.replaceChildren();
     if (!project.model) return;
+    const status = document.createElement("span");
+    status.className = "model-preview-status";
+    status.textContent = "Carregando pr\xE9via do 3D\u2026";
+    slot.replaceChildren(status);
     try {
       const url = await coverUrl(project, "cover-model");
       if (selected !== project) return;
       const image = document.createElement("img");
       image.className = "cloud-model-cover";
       image.alt = "Pr\xE9via do modelo 3D";
-      image.src = url;
-      image.onerror = () => image.remove();
-      slot.replaceChildren(image);
+      if (await showCloudImage(image, url, () => selected === project)) slot.replaceChildren(image);
     } catch {
+      if (selected === project) status.textContent = "Pr\xE9via indispon\xEDvel. Toque para abrir o modelo 3D.";
     }
   }
   var cloudCovers = /* @__PURE__ */ new Map();
@@ -26388,8 +26438,7 @@
     try {
       const thumbnail = await promise;
       if (!image.isConnected) return;
-      image.src = thumbnail;
-      image.hidden = false;
+      await showCloudImage(image, thumbnail, () => image.isConnected);
     } catch {
       cloudCovers.delete(project.id);
       if (container.isConnected) container.textContent = "Pr\xE9via indispon\xEDvel";
@@ -26431,15 +26480,25 @@
     return value;
   }
   function deviceRequest(query, body, admin = false) {
+    const url = new URL(deviceEndpoint);
+    url.search = query;
     const headers = { apikey: publicKey2 };
     if (admin) headers.authorization = "Bearer " + accessToken;
     else headers["x-device-token"] = deviceSecret();
     if (body) headers["content-type"] = "application/json";
-    return fetch(deviceEndpoint + query, { headers, method: body ? "POST" : "GET", body: body && JSON.stringify(body) });
+    const options = { headers, method: body ? "POST" : "GET" };
+    if (body) options.body = JSON.stringify(body);
+    return fetch(url.href, options);
+  }
+  function recordCloudUsage(project, kind) {
+    if (!offlineCatalog && navigator.onLine) {
+      void deviceRequest("?action=usage", { code: project.shortCode, kind }).catch(() => {
+      });
+    }
   }
   async function deviceResult(response) {
-    const data = await response.json();
-    if (!response.ok) throw Error(data.error || "O servi\xE7o de libera\xE7\xE3o n\xE3o respondeu.");
+    const data = await response.json().catch(() => null);
+    if (!response.ok || !data) throw Error(data?.error || "O servi\xE7o de libera\xE7\xE3o n\xE3o respondeu.");
     return data;
   }
   function deviceLabel(text, tag = "p") {
@@ -26452,10 +26511,10 @@
       setupCloud();
       return;
     }
-    window.acervoStartup.ready();
     const gate = $("gate");
     gate.classList.add("device-gate");
-    const status = deviceLabel("Verificando libera\xE7\xE3o\u2026");
+    const title = deviceLabel("Libera\xE7\xE3o deste aparelho", "h1");
+    const status = deviceLabel("");
     status.setAttribute("role", "status");
     const code = deviceLabel("");
     const form = document.createElement("form");
@@ -26475,9 +26534,10 @@
     submit.className = "primary";
     form.append(nameLabel, employeeLabel, submit);
     const check = deviceLabel("Verificar libera\xE7\xE3o", "button");
-    gate.replaceChildren(deviceLabel("Libera\xE7\xE3o deste aparelho", "h1"), status, code, form, check);
-    gate.hidden = false;
+    gate.replaceChildren(title, status, code, form, check);
+    gate.hidden = true;
     form.hidden = true;
+    check.hidden = true;
     let checking = false;
     let shown = false;
     let pendingCode = "";
@@ -26510,6 +26570,8 @@
         shown = false;
       }
       gate.hidden = false;
+      title.textContent = "Libera\xE7\xE3o deste aparelho";
+      check.textContent = "Verificar libera\xE7\xE3o";
       form.hidden = state.state !== "unregistered";
       check.hidden = state.state === "unregistered";
       status.textContent = state.state === "blocked" ? "Aparelho bloqueado. Procure a administra\xE7\xE3o." : state.state === "pending" ? "Mostre o c\xF3digo \xE0 administra\xE7\xE3o e aguarde a libera\xE7\xE3o." : "Informe seu nome para solicitar a libera\xE7\xE3o deste aparelho.";
@@ -26524,7 +26586,7 @@
           const cached = await getOfflineAccess();
           if (!cached) {
             if (shown) await apply({ state: "expired" });
-            throw Error("Conecte \xE0 internet para verificar a libera\xE7\xE3o.");
+            throw Error("Conecte \xE0 internet para abrir o acervo.");
           }
           if (!shown || !offlineCatalog) {
             offlineCatalog = true;
@@ -26538,11 +26600,25 @@
           shown = false;
           closeProject();
         }
-        await apply(await deviceResult(await deviceRequest("?action=device")));
+        let state;
+        try {
+          state = await deviceResult(await deviceRequest("?action=device"));
+        } catch {
+          throw Error("N\xE3o foi poss\xEDvel consultar a libera\xE7\xE3o. Confira a conex\xE3o e tente novamente.");
+        }
+        try {
+          await apply(state);
+        } catch {
+          throw Error("Aparelho liberado, mas o cat\xE1logo n\xE3o carregou. Tente novamente.");
+        }
       } catch (error) {
-        status.textContent = error.message;
         if (!shown) {
+          title.textContent = "Conex\xE3o com o acervo";
+          status.textContent = error.message;
+          code.textContent = "";
+          form.hidden = true;
           gate.hidden = false;
+          check.textContent = "Tentar novamente";
           check.hidden = false;
         }
       } finally {
@@ -26568,8 +26644,10 @@
       }
     };
     await refresh();
+    window.acervoStartup.ready();
     window.addEventListener("online", refresh);
     window.addEventListener("offline", refresh);
+    window.addEventListener("pageshow", refresh);
     setInterval(() => {
       if (!document.hidden) void refresh();
     }, 3e4);
@@ -26756,6 +26834,7 @@
       const model = item.model ? await fetchCloudAsset(item.model) : null;
       if (!offlineLease || offlineLease.until <= Date.now()) throw Error("A libera\xE7\xE3o precisa ser verificada novamente.");
       await setting(offlinePrefix + id, { device: deviceSecret(), project: item, pdf: pdf2, model });
+      recordCloudUsage(item, "offline");
       saved.add(id);
       message(item.shortCode + " dispon\xEDvel offline.");
     } catch (error) {

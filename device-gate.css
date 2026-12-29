@@ -46,4 +46,22 @@
   .device-request-form button {
     justify-self: stretch;
   }
+
+  #cards {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  #cards .preview {
+    height: auto;
+    aspect-ratio: 2 / 1;
+  }
+
+  #cards .preview img {
+    display: block;
+    object-position: center;
+  }
+
+  #cards .preview img[hidden] {
+    display: none;
+  }
 }
