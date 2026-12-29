@@ -288,9 +288,6 @@
   function normalize(s) {
     return s.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
   }
-  function sortedProjects(projects2) {
-    return [...projects2].sort((a, b) => Number(b.id) - Number(a.id));
-  }
   function matches(project, query) {
     const dimensions = project.dimensionsNominalMm || [];
     const text = normalize([project.title, project.code, dimensions.join(" "), dimensions.join("x"), ...project.searchAliases || []].join(" "));
@@ -26025,9 +26022,16 @@
     $("project").hidden = true;
     renderCards();
     updateConnection();
-    const target = new URL(location.href).searchParams.get("projeto");
-    const match = projects.find((p) => p.shortCode === target);
-    if (match) openProject(match);
+    const route = new URLSearchParams(location.search);
+    const project = projects.find((item) => item.shortCode === route.get("projeto"));
+    if (project) {
+      openProject(project);
+      if (false) {
+        const viewer = route.get("visualizador");
+        if (viewer === "pdf" && project.pdf) void openPDF();
+        if (viewer === "model" && project.model) void openModel();
+      }
+    }
   }
   var booting = false;
   async function boot() {
@@ -26202,6 +26206,11 @@
   $("profile-open").hidden = true;
   setupCloudInstall();
   startCloudAccess();
+  function sortAcervoByCode(projects2) {
+    const code = (project) => String(project.shortCode || "");
+    const number = (project) => Number(code(project).match(/[0-9]+$/)?.[0] ?? -1);
+    return [...projects2].sort((a, b) => number(b) - number(a) || code(a).localeCompare(code(b), "pt-BR"));
+  }
   var cloudUrl = "https://bwpdybwvaleeirxexdks.supabase.co";
   var publicKey2 = "sb_publishable_9XE96kSmkMVKgdOIxrnzvw_on764Ebn";
   var accessToken;
@@ -26790,11 +26799,11 @@
   async function loadCloudCatalog() {
     const copies = await Promise.all([...favorites()].map(getOfflineProject));
     if (offlineCatalog) {
-      projects = sortedProjects(copies.filter(Boolean).map((copy) => copy.project));
+      projects = sortAcervoByCode(copies.filter(Boolean).map((copy) => copy.project));
     } else {
       const response = await cloudRead("");
       if (!response.ok) throw Error("N\xE3o foi poss\xEDvel consultar o cat\xE1logo.");
-      projects = sortedProjects((await response.json()).map((p) => ({
+      projects = sortAcervoByCode((await response.json()).map((p) => ({
         ...p,
         pdf: p.pdf ? { id: p.id, code: p.shortCode, kind: "pdf", version: p.documentDate } : null,
         model: p.model ? { id: p.id, code: p.shortCode, kind: "model", version: p.documentDate } : null
