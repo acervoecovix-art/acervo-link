@@ -26200,7 +26200,7 @@
     return readCloudAsset(asset);
   }
   $("profile-open").hidden = true;
-  $("install").hidden = true;
+  setupCloudInstall();
   startCloudAccess();
   var cloudUrl = "https://bwpdybwvaleeirxexdks.supabase.co";
   var publicKey2 = "sb_publishable_9XE96kSmkMVKgdOIxrnzvw_on764Ebn";
@@ -26472,6 +26472,18 @@
   }
   var deviceEndpoint = cloudUrl + "/functions/v1/acervo-aparelhos";
   var deviceKey = "acervo-device-token-v1";
+  function setupCloudInstall() {
+    const button = $("install");
+    const standalone = window.matchMedia("(display-mode: standalone)");
+    const update = () => {
+      button.hidden = standalone.matches || navigator.standalone === true || location.pathname.endsWith("/admin.html");
+    };
+    update();
+    standalone.addEventListener?.("change", update);
+    window.addEventListener("appinstalled", () => {
+      button.hidden = true;
+    });
+  }
   function deviceSecret() {
     let value = localStorage.getItem(deviceKey);
     if (/^[a-f0-9]{64}$/.test(value ?? "")) return value;
