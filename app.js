@@ -26512,11 +26512,10 @@
     const number = (project) => Number(code(project).match(/[0-9]+$/)?.[0] ?? -1);
     return [...projects2].sort((a, b) => number(b) - number(a) || code(a).localeCompare(code(b), "pt-BR"));
   }
-  var appVersion = "0.0.45";
+  var appVersion = "0.1.0";
   var cloudUrl = "https://bwpdybwvaleeirxexdks.supabase.co";
   var publicKey2 = "sb_publishable_9XE96kSmkMVKgdOIxrnzvw_on764Ebn";
   var accessToken;
-  var signedInEmail;
   function cloudRead(query, signal) {
     return deviceRequest(query, void 0, false, signal);
   }
@@ -26589,7 +26588,6 @@
         if (!response.ok) throw Error("Confira o e-mail e a senha.");
         const session = await response.json();
         accessToken = session.access_token;
-        signedInEmail = session.user?.email ?? email.value.trim();
         await renderDeviceAdmin();
       } catch (error) {
         accessToken = void 0;
