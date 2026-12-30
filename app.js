@@ -26541,13 +26541,14 @@
     if (!response.ok || !data) throw Error(data?.error || "O servi\xE7o de libera\xE7\xE3o n\xE3o respondeu.");
     return data;
   }
-  async function checkCloudDevice() {
+  async function checkCloudDevice(recordAccess) {
+    const query = recordAccess ? "?action=device&access=1" : "?action=device";
     for (let attempt = 0; attempt < 2; attempt++) {
       const controller = new AbortController();
       const timeout = setTimeout(() => controller.abort(), 6e3);
       let response;
       try {
-        response = await deviceRequest("?action=device", void 0, false, controller.signal);
+        response = await deviceRequest(query, void 0, false, controller.signal);
       } catch {
       } finally {
         clearTimeout(timeout);
@@ -26638,6 +26639,12 @@
       pendingCode = state.code || "";
       code.textContent = pendingCode ? "C\xF3digo: " + pendingCode : "";
     };
+    let accessPending = true;
+    function resume() {
+      if (document.hidden) return;
+      accessPending = true;
+      void refresh();
+    }
     async function refresh() {
       if (checking) return;
       checking = true;
@@ -26661,10 +26668,13 @@
           shown = false;
           closeProject();
         }
+        const recordAccess = accessPending && !document.hidden;
+        if (recordAccess) accessPending = false;
         let state;
         try {
-          state = await checkCloudDevice();
+          state = await checkCloudDevice(recordAccess);
         } catch {
+          if (recordAccess) accessPending = true;
           throw Error("N\xE3o foi poss\xEDvel consultar a libera\xE7\xE3o. Confira a conex\xE3o e tente novamente.");
         }
         try {
@@ -26703,7 +26713,10 @@
     await refresh();
     window.addEventListener("online", refresh);
     window.addEventListener("offline", refresh);
-    window.addEventListener("pageshow", refresh);
+    window.addEventListener("pageshow", (event) => {
+      if (event.persisted) resume();
+    });
+    document.addEventListener("visibilitychange", resume);
     setInterval(() => {
       if (!document.hidden) void refresh();
     }, 3e4);
