@@ -369,93 +369,6 @@
     await setting("license", null);
   }
 
-  // pdf-gestures.js
-  var clampZoom = (z) => Math.max(0.5, Math.min(8, z));
-  function attachPdfGestures({ container, canvas, isReady, getZoom, setZoom, onStart = () => {
-  }, onCommit = () => {
-  }, scrollPage = () => {
-  } }) {
-    const pointers = /* @__PURE__ */ new Map();
-    let pinch = null, pan = null, dirty = false;
-    const pair = () => [...pointers.values()].slice(0, 2), mid = (points) => ({ x: (points[0].x + points[1].x) / 2, y: (points[0].y + points[1].y) / 2 }), distance = (points) => Math.hypot(points[0].x - points[1].x, points[0].y - points[1].y);
-    function startPinch() {
-      const points = pair(), center = mid(points), rect = canvas.getBoundingClientRect();
-      pinch = { distance: Math.max(1, distance(points)), zoom: getZoom(), width: rect.width, height: rect.height, u: (center.x - rect.left) / rect.width, v: (center.y - rect.top) / rect.height };
-      pan = null;
-      onStart();
-    }
-    function down(e) {
-      if (!isReady() || e.pointerType === "mouse" && e.button !== 0) return;
-      e.preventDefault();
-      pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
-      try {
-        container.setPointerCapture(e.pointerId);
-      } catch {
-      }
-      if (pointers.size >= 2) startPinch();
-      else pan = { x: e.clientX, y: e.clientY };
-    }
-    function move(e) {
-      if (!pointers.has(e.pointerId)) return;
-      e.preventDefault();
-      pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
-      if (pointers.size >= 2 && pinch) {
-        const points = pair(), center = mid(points), rect = container.getBoundingClientRect(), z = clampZoom(pinch.zoom * distance(points) / pinch.distance), factor = z / pinch.zoom;
-        setZoom(z);
-        canvas.style.width = pinch.width * factor + "px";
-        canvas.style.height = pinch.height * factor + "px";
-        container.scrollLeft = canvas.offsetLeft + pinch.u * pinch.width * factor - (center.x - rect.left);
-        container.scrollTop = canvas.offsetTop + pinch.v * pinch.height * factor - (center.y - rect.top);
-        dirty = true;
-      } else if (pan) {
-        const dx = pan.x - e.clientX, dy = pan.y - e.clientY, previous = container.scrollTop;
-        container.scrollLeft += dx;
-        container.scrollTop += dy;
-        if (getZoom() <= 1 && Math.abs(dy) > Math.abs(dx) && container.scrollTop === previous) scrollPage(dy);
-        pan = { x: e.clientX, y: e.clientY };
-      }
-    }
-    function up(e) {
-      if (!pointers.has(e.pointerId)) return;
-      e.preventDefault();
-      pointers.delete(e.pointerId);
-      try {
-        container.releasePointerCapture(e.pointerId);
-      } catch {
-      }
-      if (pointers.size >= 2) {
-        startPinch();
-        return;
-      }
-      if (pinch) {
-        pinch = null;
-        if (dirty) {
-          dirty = false;
-          onCommit();
-        }
-      }
-      const p = [...pointers.values()][0];
-      pan = p ? { ...p } : null;
-    }
-    for (const [name, handler] of [["pointerdown", down], ["pointermove", move], ["pointerup", up], ["pointercancel", up]]) container.addEventListener(name, handler, { passive: false });
-    container.addEventListener("wheel", (e) => {
-      if (!isReady()) return;
-      e.preventDefault();
-      onStart();
-      setZoom(clampZoom(getZoom() * Math.exp(-e.deltaY * 2e-3)));
-      onCommit();
-    }, { passive: false });
-    return { reset() {
-      for (const id of pointers.keys()) try {
-        container.releasePointerCapture(id);
-      } catch {
-      }
-      pointers.clear();
-      pinch = pan = null;
-      dirty = false;
-    } };
-  }
-
   // ../../app/vendor/pdfjs/legacy/build/pdf.mjs
   var import_meta = {};
   var __webpack_modules__ = {
@@ -15965,7 +15878,7 @@
         pageColors
       });
       (intentState.renderTasks ||= /* @__PURE__ */ new Set()).add(internalRenderTask);
-      const renderTask2 = internalRenderTask.task;
+      const renderTask = internalRenderTask.task;
       Promise.all([intentState.displayReadyCapability.promise, optionalContentConfigPromise]).then(([transparency, optionalContentConfig]) => {
         if (this.destroyed) {
           complete();
@@ -15981,7 +15894,7 @@
         });
         internalRenderTask.operatorListChanged();
       }).catch(complete);
-      return renderTask2;
+      return renderTask;
     }
     getOperatorList({
       intent = "display",
@@ -25587,15 +25500,10 @@
   var modelBuffer = null;
   var modelLoading = false;
   var modelAbort = null;
-  var pdfGestures;
   var pdf = null;
   var pdfOpening = null;
   var pdfTask = null;
-  var renderTask = null;
-  var renderSerial = 0;
   var page = 1;
-  var zoom = 1;
-  var resizeTimer;
   var saved = /* @__PURE__ */ new Set();
   var downloadBusy = /* @__PURE__ */ new Set();
   var installPrompt;
@@ -25751,19 +25659,12 @@
   function destroyPDF() {
     if ($("panel-pdf").open) $("panel-pdf").close();
     document.body.classList.remove("pdf-open");
-    pdfGestures?.reset();
-    renderSerial++;
-    renderTask?.cancel();
-    renderTask = null;
+    sheetView.destroy();
     pdfTask?.destroy().catch(() => {
     });
     pdfTask = null;
     pdf = null;
     pdfOpening = null;
-    $("pdf-canvas").width = 0;
-    $("pdf-canvas").height = 0;
-    $("pdf-canvas").style.width = "";
-    $("pdf-canvas").style.height = "";
   }
   function closeProject() {
     clearModelPreview();
@@ -25787,7 +25688,6 @@
     destroyPDF();
     selected = p;
     page = 1;
-    zoom = 1;
     document.body.classList.add("project-view");
     $("catalog").hidden = true;
     $("project").hidden = false;
@@ -25802,6 +25702,7 @@
     $("model-title").textContent = p.shortCode + " \xB7 Modelo 3D";
     document.querySelector(".asset-actions").hidden = !p.model;
     $("pdf-title").textContent = p.shortCode + " \xB7 Desenho t\xE9cnico";
+    $("pdf-status").textContent = "Revis\xE3o " + p.revision;
     $("open-pdf").setAttribute("aria-label", "Abrir desenho " + p.shortCode + " em tela cheia");
     updateFavorite();
     updateDownload();
@@ -25829,7 +25730,6 @@
     generation++;
     tab = "pdf";
     page = 1;
-    zoom = 1;
     document.body.classList.add("pdf-open");
     $("panel-pdf").showModal();
     preparePDF();
@@ -25879,49 +25779,6 @@
       pdfOpening = null;
       $("pdf-loading").textContent = e.message;
       message(e.message);
-    }
-  }
-  async function renderPDF({ reset = false } = {}) {
-    if (!pdf || tab !== "pdf") return;
-    const serial = ++renderSerial, previous = renderTask;
-    previous?.cancel();
-    if (previous) await previous.promise.catch(() => {
-    });
-    if (serial !== renderSerial || !pdf || tab !== "pdf") return;
-    const p = await pdf.getPage(page);
-    if (serial !== renderSerial) return;
-    const container = $("pdf-scroll"), base = p.getViewport({ scale: 1, rotation: pageRotation(p) }), bounds = container.getBoundingClientRect(), scale = Math.min(Math.max(100, bounds.width - 44) / base.width, Math.max(100, bounds.height - 44) / base.height) * zoom, view = p.getViewport({ scale, rotation: pageRotation(p) }), ratio = Math.max(0.1, Math.min(devicePixelRatio || 1, 1.75, Math.sqrt(1e7 / (view.width * view.height))));
-    const buffer = document.createElement("canvas");
-    buffer.width = Math.max(1, Math.round(view.width * ratio));
-    buffer.height = Math.max(1, Math.round(view.height * ratio));
-    $("page-number").textContent = page + " / " + pdf.numPages;
-    $("pdf-prev").disabled = page <= 1;
-    $("pdf-next").disabled = page >= pdf.numPages;
-    const task = p.render({ canvasContext: buffer.getContext("2d", { alpha: false }), viewport: view, transform: [ratio, 0, 0, ratio, 0, 0] });
-    renderTask = task;
-    try {
-      await task.promise;
-      if (serial !== renderSerial || tab !== "pdf") return;
-      const canvas = $("pdf-canvas"), old = canvas.getBoundingClientRect(), center = { x: container.clientWidth / 2, y: container.clientHeight / 2 }, u = old.width ? (container.scrollLeft + center.x - canvas.offsetLeft) / old.width : 0, v = old.height ? (container.scrollTop + center.y - canvas.offsetTop) / old.height : 0;
-      canvas.width = buffer.width;
-      canvas.height = buffer.height;
-      canvas.style.width = view.width + "px";
-      canvas.style.height = view.height + "px";
-      canvas.getContext("2d", { alpha: false }).drawImage(buffer, 0, 0);
-      if (reset || !old.width) {
-        container.scrollLeft = 0;
-        container.scrollTop = 0;
-      } else {
-        container.scrollLeft = canvas.offsetLeft + u * view.width - center.x;
-        container.scrollTop = canvas.offsetTop + v * view.height - center.y;
-      }
-      $("pdf-status").textContent = "Revis\xE3o " + selected.revision + " \xB7 " + Math.round(zoom * 100) + "%";
-    } catch (e) {
-      if (e.name !== "RenderingCancelledException" && serial === renderSerial) message(e.message);
-    } finally {
-      buffer.width = 0;
-      buffer.height = 0;
-      if (renderTask === task) renderTask = null;
     }
   }
   async function prepareModel() {
@@ -26134,27 +25991,6 @@
     e.preventDefault();
     closeModel();
   };
-  $("pdf-prev").onclick = () => {
-    if (pdf && page > 1) {
-      page--;
-      renderPDF().catch((e) => message(e.message));
-    }
-  };
-  $("pdf-next").onclick = () => {
-    if (pdf && page < pdf.numPages) {
-      page++;
-      renderPDF().catch((e) => message(e.message));
-    }
-  };
-  for (const [id, factor] of [["pdf-plus", 1.3], ["pdf-minus", 1 / 1.3]]) $(id).onclick = () => {
-    zoom = Math.max(0.5, Math.min(8, zoom * factor));
-    renderPDF().catch((e) => message(e.message));
-  };
-  $("pdf-fit").onclick = () => {
-    pdfGestures?.reset();
-    zoom = 1;
-    renderPDF({ reset: true }).catch((e) => message(e.message));
-  };
   $("profile-open").onclick = async () => {
     try {
       const c = await assertAccess();
@@ -26173,12 +26009,6 @@
     saveFavoriteProjects();
   });
   window.addEventListener("offline", updateConnection);
-  window.addEventListener("resize", () => {
-    clearTimeout(resizeTimer);
-    resizeTimer = setTimeout(() => {
-      if (tab === "pdf") renderPDF().catch((e) => message(e.message));
-    }, 150);
-  });
   window.addEventListener("pagehide", () => {
     generation++;
     destroyModel();
@@ -26207,13 +26037,471 @@
     registration?.waiting?.postMessage({ type: "ACTIVATE_UPDATE" });
   };
   window.acervoDiagnostics = () => ({ ready: !!key2, project: selected?.id, tab, projects: projects.map((p) => p.id), downloaded: [...saved], modelReady: !!frame, pdfReady: !!pdf, offlineReady: !!registration, localProfile: true, error: $("message").textContent });
-  pdfGestures = attachPdfGestures({ container: $("pdf-scroll"), canvas: $("pdf-canvas"), isReady: () => !!pdf && tab === "pdf" && $("pdf-canvas").width > 0, getZoom: () => zoom, setZoom: (z) => {
-    zoom = z;
-    $("pdf-status").textContent = "Revis\xE3o " + selected.revision + " \xB7 " + Math.round(zoom * 100) + "%";
-  }, onStart: () => {
-    renderSerial++;
-    renderTask?.cancel();
-  }, onCommit: () => renderPDF().catch((e) => message(e.message)) });
+  var sheetView = setupSheetView();
+  function setupSheetView() {
+    const dialog = $("panel-pdf"), stage = $("pdf-stage"), sheet = $("pdf-sheet");
+    const loading = $("pdf-loading"), tip = $("pdf-tip");
+    const BASE_PIXELS = 4e6, DETAIL_PIXELS = 8e6;
+    const slack = { top: 64, right: 16, bottom: 76, left: 16 };
+    const pointers = /* @__PURE__ */ new Map();
+    let current = null;
+    let view = { x: 0, y: 0, scale: 1 };
+    let mode = "inteiro";
+    let size = { width: 0, height: 0 };
+    let serial = 0, tasks = /* @__PURE__ */ new Set(), detailTimer = 0, animation = 0;
+    let pan = null, pinch = null, press = null, lastTap = null, tapTimer = 0, barsTimer = 0;
+    const inset = () => {
+      const style = getComputedStyle(stage);
+      return {
+        top: parseFloat(style.paddingTop) || 0,
+        right: parseFloat(style.paddingRight) || 0,
+        bottom: parseFloat(style.paddingBottom) || 0,
+        left: parseFloat(style.paddingLeft) || 0
+      };
+    };
+    const density = () => Math.min(devicePixelRatio || 1, 3);
+    function frame2(box, margin) {
+      const safe = inset();
+      const width = size.width - safe.left - safe.right, height = size.height - safe.top - safe.bottom;
+      const scale = Math.min(Math.max(40, width - margin * 2) / box.width, Math.max(40, height - margin * 2) / box.height);
+      return {
+        scale,
+        x: safe.left + width / 2 - (box.x + box.width / 2) * scale,
+        y: safe.top + height / 2 - (box.y + box.height / 2) * scale
+      };
+    }
+    const whole = () => frame2({ x: 0, y: 0, width: current.width, height: current.height }, 6);
+    function stamp() {
+      const { width, height } = current;
+      const unit = width >= 1100 ? Math.max(1, width / 1700) : width / 1191;
+      return clamp(frame2({ x: width - 531 * unit, y: height - 372 * unit, width: 521 * unit, height: 358 * unit }, 8));
+    }
+    function limits() {
+      const min = whole().scale;
+      return { min, max: Math.max(min * 8, 4) };
+    }
+    function clamp(next) {
+      const safe = inset(), { min, max } = limits();
+      const axis = (value, length, room, before, after, slackBefore, slackAfter) => {
+        const free = room - before - after;
+        if (length <= free) return before + (free - length) / 2;
+        return Math.min(before + slackBefore, Math.max(room - after - slackAfter - length, value));
+      };
+      const scale = Math.min(max, Math.max(min, next.scale));
+      return {
+        scale,
+        x: axis(next.x, current.width * scale, size.width, safe.left, safe.right, slack.left, slack.right),
+        y: axis(next.y, current.height * scale, size.height, safe.top, safe.bottom, slack.top, slack.bottom)
+      };
+    }
+    function zoomed(scale, px, py) {
+      const { min, max } = limits(), limited = Math.min(max, Math.max(min, scale)), factor = limited / view.scale;
+      return clamp({ scale: limited, x: px - (px - view.x) * factor, y: py - (py - view.y) * factor });
+    }
+    function apply() {
+      const ratio = devicePixelRatio || 1;
+      const snap = (value) => Math.round(value * ratio) / ratio;
+      sheet.style.transform = `translate(${snap(view.x)}px,${snap(view.y)}px) scale(${view.scale})`;
+    }
+    function setMode(next) {
+      mode = next;
+      $("pdf-whole").hidden = mode === "inteiro";
+      $("pdf-stamp").hidden = mode === "carimbo";
+    }
+    function settle() {
+      if (mode !== "carimbo") setMode(view.scale <= limits().min * 1.02 ? "inteiro" : "livre");
+      scheduleDetail();
+    }
+    function stopAnimation() {
+      cancelAnimationFrame(animation);
+      animation = 0;
+    }
+    function moveTo(target, nextMode) {
+      stopAnimation();
+      pauseDetail();
+      setMode(nextMode);
+      if (matchMedia("(prefers-reduced-motion: reduce)").matches) {
+        view = target;
+        apply();
+        scheduleDetail();
+        return;
+      }
+      const from = view, start = performance.now();
+      const step = (now) => {
+        const t = Math.min(1, Math.max(0, (now - start) / 240)), eased = 1 - (1 - t) ** 3;
+        const mix = (key3) => from[key3] + (target[key3] - from[key3]) * eased;
+        view = t === 1 ? target : { x: mix("x"), y: mix("y"), scale: mix("scale") };
+        apply();
+        if (t < 1) animation = requestAnimationFrame(step);
+        else {
+          animation = 0;
+          scheduleDetail();
+        }
+      };
+      animation = requestAnimationFrame(step);
+    }
+    function freeCanvas(canvas) {
+      if (!canvas) return;
+      canvas.remove();
+      canvas.width = canvas.height = 0;
+    }
+    async function paint(target, area, pixels) {
+      const canvas = document.createElement("canvas");
+      canvas.width = Math.max(1, Math.round(area.width * pixels));
+      canvas.height = Math.max(1, Math.round(area.height * pixels));
+      const viewport = target.page.getViewport({
+        scale: pixels,
+        rotation: target.turn,
+        offsetX: -area.x * pixels,
+        offsetY: -area.y * pixels
+      });
+      const task = target.page.render({ canvasContext: canvas.getContext("2d", { alpha: false }), viewport });
+      tasks.add(task);
+      try {
+        await task.promise;
+      } catch (error) {
+        canvas.width = canvas.height = 0;
+        throw error;
+      } finally {
+        tasks.delete(task);
+      }
+      canvas.style.left = area.x + "px";
+      canvas.style.top = area.y + "px";
+      canvas.style.width = canvas.width / pixels + "px";
+      canvas.style.height = canvas.height / pixels + "px";
+      return canvas;
+    }
+    function cancelTasks() {
+      for (const task of tasks) task.cancel();
+    }
+    function pauseDetail() {
+      clearTimeout(detailTimer);
+      if (current?.base) cancelTasks();
+    }
+    function scheduleDetail() {
+      clearTimeout(detailTimer);
+      detailTimer = setTimeout(() => {
+        void paintDetail();
+      }, 140);
+    }
+    async function paintDetail() {
+      const target = current;
+      if (!target?.base || !size.width) return;
+      const visible = {
+        left: Math.max(0, -view.x / view.scale),
+        top: Math.max(0, -view.y / view.scale),
+        right: Math.min(target.width, (size.width - view.x) / view.scale),
+        bottom: Math.min(target.height, (size.height - view.y) / view.scale)
+      };
+      if (visible.right <= visible.left || visible.bottom <= visible.top) return;
+      const width = visible.right - visible.left, height = visible.bottom - visible.top;
+      const pixels = Math.min(view.scale * density(), Math.sqrt(DETAIL_PIXELS / (width * height)));
+      const old = target.detail;
+      if (old && Math.abs(old.pixels / pixels - 1) < 0.02 && old.left <= visible.left + 1 && old.top <= visible.top + 1 && old.right >= visible.right - 1 && old.bottom >= visible.bottom - 1) return;
+      const room = Math.sqrt(DETAIL_PIXELS / (width * height * pixels * pixels));
+      const extra = Math.min(0.3, Math.max(0, (room - 1) / 2));
+      const align = (value) => Math.floor(value * pixels) / pixels;
+      const x = align(Math.max(0, visible.left - width * extra)), y = align(Math.max(0, visible.top - height * extra));
+      const area = {
+        x,
+        y,
+        width: Math.min(target.width, visible.right + width * extra) - x,
+        height: Math.min(target.height, visible.bottom + height * extra) - y
+      };
+      cancelTasks();
+      try {
+        const canvas = await paint(target, area, pixels);
+        if (current !== target) {
+          canvas.width = canvas.height = 0;
+          return;
+        }
+        sheet.append(canvas);
+        freeCanvas(target.detail?.canvas);
+        target.detail = { canvas, pixels, left: x, top: y, right: x + area.width, bottom: y + area.height };
+      } catch (error) {
+        if (error?.name !== "RenderingCancelledException") console.warn(error);
+      }
+    }
+    async function uprightTurn(sheetPage) {
+      const own = pageRotation(sheetPage);
+      const plain = sheetPage.getViewport({ scale: 1, rotation: own });
+      if (selected?.pdfRotation || plain.width >= plain.height) return own;
+      const votes = [0, 0, 0, 0];
+      try {
+        const { items } = await sheetPage.getTextContent();
+        for (const item of items) {
+          const length = item.str?.trim().length;
+          if (!length) continue;
+          const angle = Math.round(Math.atan2(item.transform[1], item.transform[0]) / (Math.PI / 2)) * 90;
+          votes[((angle - own) % 360 + 360) % 360 / 90] += length;
+        }
+      } catch {
+        return own;
+      }
+      const best = Math.max(...votes);
+      return (own + (best ? votes.indexOf(best) * 90 : 270)) % 360;
+    }
+    function measure() {
+      size = { width: stage.clientWidth, height: stage.clientHeight };
+    }
+    async function show() {
+      const ticket = ++serial, documentPdf = pdf;
+      if (!documentPdf || tab !== "pdf") return;
+      stopAnimation();
+      clearTimeout(detailTimer);
+      cancelTasks();
+      updatePages();
+      loading.textContent = current ? "Abrindo a folha " + page + "\u2026" : "Desenhando a folha\u2026";
+      loading.hidden = false;
+      const stale = () => ticket !== serial || pdf !== documentPdf || tab !== "pdf";
+      try {
+        const sheetPage = await documentPdf.getPage(page);
+        if (stale()) return;
+        const turn = await uprightTurn(sheetPage);
+        if (stale()) return;
+        const { width, height } = sheetPage.getViewport({ scale: 1, rotation: turn });
+        const next = { page: sheetPage, turn, width, height, base: null, detail: null };
+        const canvas = await paint(next, { x: 0, y: 0, width, height }, Math.min(4, Math.sqrt(BASE_PIXELS / (width * height))));
+        if (stale()) {
+          canvas.width = canvas.height = 0;
+          return;
+        }
+        clearSheet();
+        next.base = canvas;
+        current = next;
+        sheet.style.width = width + "px";
+        sheet.style.height = height + "px";
+        sheet.append(canvas);
+        measure();
+        view = whole();
+        setMode("inteiro");
+        apply();
+        loading.hidden = true;
+        showBars();
+        scheduleDetail();
+      } catch (error) {
+        if (error?.name === "RenderingCancelledException" || stale()) return;
+        loading.textContent = "N\xE3o foi poss\xEDvel desenhar a folha. " + error.message;
+      }
+    }
+    function clearSheet() {
+      freeCanvas(current?.base);
+      freeCanvas(current?.detail?.canvas);
+      current = null;
+      sheet.replaceChildren();
+    }
+    function destroy() {
+      serial++;
+      stopAnimation();
+      clearTimeout(detailTimer);
+      clearTimeout(tapTimer);
+      clearTimeout(barsTimer);
+      cancelTasks();
+      clearSheet();
+      pointers.clear();
+      pan = pinch = press = lastTap = null;
+      tip.hidden = true;
+      setMode("inteiro");
+      dialog.classList.remove("bars-hidden");
+    }
+    function hideBars() {
+      clearTimeout(barsTimer);
+      tip.hidden = true;
+      dialog.classList.add("bars-hidden");
+    }
+    function showBars() {
+      clearTimeout(barsTimer);
+      dialog.classList.remove("bars-hidden");
+      if (!current) return;
+      barsTimer = setTimeout(() => {
+        if (dialog.querySelector(".pdf-bar:hover, .pdf-bar :focus-visible") && !matchMedia("(pointer: coarse)").matches) showBars();
+        else hideBars();
+      }, tip.hidden ? 3500 : 6e3);
+    }
+    function updatePages() {
+      const total = pdf?.numPages || 1;
+      $("pdf-pages").hidden = total < 2;
+      $("page-number").textContent = page + " / " + total;
+      $("pdf-prev").disabled = page <= 1;
+      $("pdf-next").disabled = page >= total;
+    }
+    function turnPage(step) {
+      if (!pdf || page + step < 1 || page + step > pdf.numPages) return;
+      page += step;
+      void show();
+    }
+    function showTip() {
+      const key3 = "acervo-dica-pdf-v1";
+      let seen = 0;
+      try {
+        seen = Number(localStorage.getItem(key3)) || 0;
+        if (seen < 3) localStorage.setItem(key3, String(seen + 1));
+      } catch {
+      }
+      tip.textContent = matchMedia("(pointer: coarse)").matches ? "Dois toques aproximam. Um toque mostra ou esconde os bot\xF5es." : "Dois cliques ou a roda do mouse aproximam. Um clique mostra ou esconde os bot\xF5es.";
+      tip.hidden = seen >= 3;
+    }
+    function goWhole() {
+      if (current) moveTo(whole(), "inteiro");
+    }
+    function goStamp() {
+      if (current) moveTo(stamp(), "carimbo");
+    }
+    function doubleTap(x, y) {
+      hideBars();
+      if (mode !== "inteiro") goWhole();
+      else moveTo(zoomed(Math.max(limits().min * 2.5, 1), x, y), "livre");
+    }
+    const local = (event) => {
+      const box = stage.getBoundingClientRect();
+      return { x: event.clientX - box.left, y: event.clientY - box.top };
+    };
+    const pair = () => {
+      const [a, b] = [...pointers.values()];
+      return { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, distance: Math.max(1, Math.hypot(a.x - b.x, a.y - b.y)) };
+    };
+    stage.addEventListener("pointerdown", (event) => {
+      if (!current || event.pointerType === "mouse" && event.button !== 0) return;
+      event.preventDefault();
+      stopAnimation();
+      pauseDetail();
+      const point = local(event);
+      pointers.set(event.pointerId, point);
+      try {
+        stage.setPointerCapture(event.pointerId);
+      } catch {
+      }
+      press = pointers.size === 1 ? { ...point, time: performance.now() } : null;
+      pan = { ...point };
+      pinch = pointers.size === 2 ? pair() : null;
+    });
+    stage.addEventListener("pointermove", (event) => {
+      if (!pointers.has(event.pointerId)) {
+        if (event.pointerType === "mouse" && current) showBars();
+        return;
+      }
+      const point = local(event);
+      pointers.set(event.pointerId, point);
+      if (pointers.size >= 2) {
+        if (!pinch) return;
+        const now = pair();
+        const next = zoomed(view.scale * now.distance / pinch.distance, pinch.x, pinch.y);
+        view = clamp({ ...next, x: next.x + now.x - pinch.x, y: next.y + now.y - pinch.y });
+        pinch = now;
+      } else {
+        if (press && Math.hypot(point.x - press.x, point.y - press.y) < 10) return;
+        view = clamp({ ...view, x: view.x + point.x - pan.x, y: view.y + point.y - pan.y });
+        pan = point;
+      }
+      press = null;
+      if (mode === "carimbo") setMode("livre");
+      hideBars();
+      apply();
+    });
+    function release(event) {
+      if (!pointers.delete(event.pointerId)) return;
+      pinch = pointers.size === 2 ? pair() : null;
+      pan = pointers.size === 1 ? { ...[...pointers.values()][0] } : null;
+      if (pointers.size) return;
+      const tap = event.type === "pointerup" && press && performance.now() - press.time < 500 ? press : null;
+      press = null;
+      settle();
+      if (!tap) {
+        lastTap = null;
+        return;
+      }
+      const now = performance.now();
+      clearTimeout(tapTimer);
+      if (lastTap && now - lastTap.time < 320 && Math.hypot(tap.x - lastTap.x, tap.y - lastTap.y) < 40) {
+        lastTap = null;
+        doubleTap(tap.x, tap.y);
+        return;
+      }
+      lastTap = { x: tap.x, y: tap.y, time: now };
+      tapTimer = setTimeout(() => {
+        if (dialog.classList.contains("bars-hidden")) showBars();
+        else hideBars();
+      }, 320);
+    }
+    stage.addEventListener("pointerup", release);
+    stage.addEventListener("pointercancel", release);
+    stage.addEventListener("wheel", (event) => {
+      if (!current) return;
+      event.preventDefault();
+      stopAnimation();
+      pauseDetail();
+      const point = local(event);
+      if (mode === "carimbo") setMode("livre");
+      view = zoomed(view.scale * Math.exp(-event.deltaY * (event.deltaMode ? 0.05 : 2e-3)), point.x, point.y);
+      apply();
+      settle();
+    }, { passive: false });
+    dialog.addEventListener("keydown", (event) => {
+      if (!current || event.ctrlKey || event.altKey || event.metaKey) return;
+      const zoomBy = (factor) => moveTo(zoomed(view.scale * factor, size.width / 2, size.height / 2), "livre");
+      const slide = (x, y) => moveTo(clamp({ ...view, x: view.x + x, y: view.y + y }), mode === "inteiro" ? "inteiro" : "livre");
+      const action = {
+        "+": () => zoomBy(1.4),
+        "=": () => zoomBy(1.4),
+        "-": () => zoomBy(1 / 1.4),
+        "0": goWhole,
+        ArrowLeft: () => slide(90, 0),
+        ArrowRight: () => slide(-90, 0),
+        ArrowUp: () => slide(0, 90),
+        ArrowDown: () => slide(0, -90),
+        PageUp: () => turnPage(-1),
+        PageDown: () => turnPage(1)
+      }[event.key];
+      if (action) {
+        event.preventDefault();
+        action();
+      }
+    });
+    dialog.addEventListener("focusin", () => {
+      if (current) showBars();
+    });
+    $("pdf-whole").onclick = () => {
+      tip.hidden = true;
+      goWhole();
+      showBars();
+    };
+    $("pdf-stamp").onclick = () => {
+      tip.hidden = true;
+      goStamp();
+      if (size.width > size.height && matchMedia("(pointer: coarse)").matches) hideBars();
+      else showBars();
+    };
+    $("pdf-prev").onclick = () => turnPage(-1);
+    $("pdf-next").onclick = () => turnPage(1);
+    new ResizeObserver(() => {
+      if (!current || !dialog.open || stage.clientWidth === size.width && stage.clientHeight === size.height) return;
+      const middle = { x: (size.width / 2 - view.x) / view.scale, y: (size.height / 2 - view.y) / view.scale };
+      stopAnimation();
+      pauseDetail();
+      pointers.clear();
+      pan = pinch = press = null;
+      measure();
+      if (!size.width || !size.height) return;
+      if (mode === "inteiro") view = whole();
+      else if (mode === "carimbo") view = stamp();
+      else view = clamp({ scale: view.scale, x: size.width / 2 - middle.x * view.scale, y: size.height / 2 - middle.y * view.scale });
+      apply();
+      settle();
+    }).observe(stage);
+    return { show, destroy, showTip, state: () => ({
+      ...view,
+      mode,
+      page,
+      turn: current?.turn,
+      width: current?.width,
+      height: current?.height,
+      detail: current?.detail && { pixels: current.detail.pixels, left: current.detail.left, right: current.detail.right }
+    }) };
+  }
+  async function renderPDF() {
+    sheetView.showTip();
+    await sheetView.show();
+  }
   async function readLocal(asset) {
     return readCloudAsset(asset);
   }
@@ -26224,7 +26512,7 @@
     const number = (project) => Number(code(project).match(/[0-9]+$/)?.[0] ?? -1);
     return [...projects2].sort((a, b) => number(b) - number(a) || code(a).localeCompare(code(b), "pt-BR"));
   }
-  var appVersion = "0.0.44";
+  var appVersion = "0.0.45";
   var cloudUrl = "https://bwpdybwvaleeirxexdks.supabase.co";
   var publicKey2 = "sb_publishable_9XE96kSmkMVKgdOIxrnzvw_on764Ebn";
   var accessToken;
