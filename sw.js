@@ -1,6 +1,6 @@
 const prefix = 'acervo-nuvem-shell-';
-const name = prefix + '90e4b505d582';
-const paths = ["index.html","manifest.webmanifest","app.css?v=014783a867d6","startup.js","logo.png","icon-192.png","icon-512.png","viewer.html","viewer.js","pdfworker.js","preview-model.css","device-gate.css","app.js?v=90e4b505d582","fonts/FoxitDingbats.pfb","fonts/FoxitFixed.pfb","fonts/FoxitFixedBold.pfb","fonts/FoxitFixedBoldItalic.pfb","fonts/FoxitFixedItalic.pfb","fonts/FoxitSerif.pfb","fonts/FoxitSerifBold.pfb","fonts/FoxitSerifBoldItalic.pfb","fonts/FoxitSerifItalic.pfb","fonts/FoxitSymbol.pfb","fonts/LiberationSans-Bold.ttf","fonts/LiberationSans-BoldItalic.ttf","fonts/LiberationSans-Italic.ttf","fonts/LiberationSans-Regular.ttf"];
+const name = prefix + 'f50368b92c5d';
+const paths = ["index.html","manifest.webmanifest","app.css?v=014783a867d6","startup.js","logo.png","icon-192.png","icon-512.png","viewer.html","viewer.js","pdfworker.js","preview-model.css","device-gate.css","app.js?v=f50368b92c5d","fonts/FoxitDingbats.pfb","fonts/FoxitFixed.pfb","fonts/FoxitFixedBold.pfb","fonts/FoxitFixedBoldItalic.pfb","fonts/FoxitFixedItalic.pfb","fonts/FoxitSerif.pfb","fonts/FoxitSerifBold.pfb","fonts/FoxitSerifBoldItalic.pfb","fonts/FoxitSerifItalic.pfb","fonts/FoxitSymbol.pfb","fonts/LiberationSans-Bold.ttf","fonts/LiberationSans-BoldItalic.ttf","fonts/LiberationSans-Italic.ttf","fonts/LiberationSans-Regular.ttf"];
 const scope = new URL(self.registration.scope);
 const assets = new Set(paths.map(path => new URL(path, scope).href));
 const index = new URL('index.html', scope).href;
