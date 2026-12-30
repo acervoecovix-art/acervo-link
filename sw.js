@@ -1,6 +1,6 @@
 const prefix = 'acervo-nuvem-shell-';
-const name = prefix + 'b109344128ad';
-const paths = ["index.html","manifest.webmanifest","app.css","startup.js","logo.png","icon-192.png","icon-512.png","viewer.html","viewer.js","pdfworker.js","preview-model.css","device-gate.css","app.js?v=b109344128ad","fonts/FoxitDingbats.pfb","fonts/FoxitFixed.pfb","fonts/FoxitFixedBold.pfb","fonts/FoxitFixedBoldItalic.pfb","fonts/FoxitFixedItalic.pfb","fonts/FoxitSerif.pfb","fonts/FoxitSerifBold.pfb","fonts/FoxitSerifBoldItalic.pfb","fonts/FoxitSerifItalic.pfb","fonts/FoxitSymbol.pfb","fonts/LiberationSans-Bold.ttf","fonts/LiberationSans-BoldItalic.ttf","fonts/LiberationSans-Italic.ttf","fonts/LiberationSans-Regular.ttf"];
+const name = prefix + '5746b4381bc3';
+const paths = ["index.html","manifest.webmanifest","app.css?v=014783a867d6","startup.js","logo.png","icon-192.png","icon-512.png","viewer.html","viewer.js","pdfworker.js","preview-model.css","device-gate.css","app.js?v=5746b4381bc3","fonts/FoxitDingbats.pfb","fonts/FoxitFixed.pfb","fonts/FoxitFixedBold.pfb","fonts/FoxitFixedBoldItalic.pfb","fonts/FoxitFixedItalic.pfb","fonts/FoxitSerif.pfb","fonts/FoxitSerifBold.pfb","fonts/FoxitSerifBoldItalic.pfb","fonts/FoxitSerifItalic.pfb","fonts/FoxitSymbol.pfb","fonts/LiberationSans-Bold.ttf","fonts/LiberationSans-BoldItalic.ttf","fonts/LiberationSans-Italic.ttf","fonts/LiberationSans-Regular.ttf"];
 const scope = new URL(self.registration.scope);
 const assets = new Set(paths.map(path => new URL(path, scope).href));
 const index = new URL('index.html', scope).href;
@@ -15,13 +15,24 @@ self.addEventListener('activate', event => {
     .map(key => caches.delete(key)))).then(() => self.clients.claim()));
 });
 
+// Com sinal ruim a página não pode ficar esperando a rede: depois de 3 s abre a guardada.
+async function openPage(request) {
+  const network = fetch(request);
+  const saved = async () => (await caches.open(name)).match(index);
+  const first = await Promise.race([
+    network.catch(() => null),
+    new Promise(resolve => setTimeout(resolve, 3000, null)),
+  ]);
+  return first || (await saved()) || network;
+}
+
 self.addEventListener('fetch', event => {
   const request = event.request;
   if (request.method !== 'GET') return;
   const url = new URL(request.url);
   if (request.mode === 'navigate' && url.origin === scope.origin &&
     [scope.pathname, new URL(index).pathname].includes(url.pathname)) {
-    event.respondWith(fetch(request).catch(async () => (await caches.open(name)).match(index)));
+    event.respondWith(openPage(request));
     return;
   }
   if (assets.has(url.href)) {

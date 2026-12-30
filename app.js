@@ -25593,10 +25593,6 @@
   function message(text = "") {
     $("message").textContent = text;
   }
-  function updateConnection() {
-    $("connection").textContent = navigator.onLine ? "Online" : "Offline";
-    $("connection").setAttribute("aria-label", navigator.onLine ? "Conectado \xE0 internet" : "Sem conex\xE3o \xE0 internet");
-  }
   function saveProfile() {
     localStorage.setItem("acervo-manager-nuvem-favorites-v1", JSON.stringify(profile));
     $("profile-open").textContent = profile.name || "Meu perfil";
@@ -25641,7 +25637,7 @@
       dimensions.textContent = dims(p);
       const badges = document.createElement("div");
       badges.className = "badges";
-      for (const text of [p.model ? "PDF + 3D" : "PDF \xB7 2D", "Revis\xE3o " + p.revision, ...downloadBusy.has(p.id) ? ["Salvando\u2026"] : saved.has(p.id) ? ["Dispon\xEDvel offline"] : favorites().has(p.id) ? ["Download pendente"] : []]) {
+      for (const text of [p.model ? "PDF + 3D" : "PDF \xB7 2D", "Revis\xE3o " + p.revision, ...downloadBusy.has(p.id) ? ["Salvando\u2026"] : saved.has(p.id) ? [savedBadge(p)] : favorites().has(p.id) ? ["Download pendente"] : []]) {
         const badge = document.createElement("span");
         badge.className = "badge" + (text === "Dispon\xEDvel offline" ? " saved" : "");
         badge.textContent = text;
@@ -25671,9 +25667,6 @@
     for (const p of projects) if (await isDownloaded(p)) saved.add(p.id);
     renderCards();
     updateDownload();
-  }
-  function updateDownload() {
-    if (selected) $("download-status").textContent = downloadBusy.has(selected.id) ? "Salvando\u2026" : saved.has(selected.id) ? "Dispon\xEDvel offline" : "";
   }
   var previewFrame;
   function clearModelPreview() {
@@ -25779,7 +25772,7 @@
     $("project").hidden = false;
     $("project-code").textContent = p.shortCode;
     $("project-title").textContent = p.title;
-    $("project-description").textContent = "Revis\xE3o " + p.revision + cloudPublicationDate(p.documentDate);
+    $("project-description").textContent = "Revis\xE3o " + p.revision + cloudPublicationDate(p.documentDate) + savedCopySuffix(p);
     $("sheet").src = p.thumbnail || "logo.png";
     previewModel(p);
     previewCloudSheet(p);
@@ -26014,8 +26007,8 @@
     $("activation-code").textContent = r?.activation_code || "Ainda n\xE3o solicitado";
     $("activation-area").hidden = !r;
   }
-  async function prepareApp() {
-    await loadCloudCatalog();
+  async function prepareApp(offline) {
+    await loadCloudCatalog(offline);
     filterControls.setOptions([{ value: "", label: "Todos os tipos", count: projects.length }, ...CATEGORIES.map(([value, label]) => ({ value, label, count: projects.filter((p) => projectCategory(p) === value).length }))]);
     $("gate").hidden = true;
     $("catalog").hidden = false;
@@ -26205,18 +26198,18 @@
   }
   $("profile-open").hidden = true;
   setupCloudInstall();
-  startCloudAccess();
   function sortAcervoByCode(projects2) {
     const code = (project) => String(project.shortCode || "");
     const number = (project) => Number(code(project).match(/[0-9]+$/)?.[0] ?? -1);
     return [...projects2].sort((a, b) => number(b) - number(a) || code(a).localeCompare(code(b), "pt-BR"));
   }
+  var appVersion = "0.0.33";
   var cloudUrl = "https://bwpdybwvaleeirxexdks.supabase.co";
   var publicKey2 = "sb_publishable_9XE96kSmkMVKgdOIxrnzvw_on764Ebn";
   var accessToken;
   var signedInEmail;
-  function cloudRead(query) {
-    return deviceRequest(query);
+  function cloudRead(query, signal) {
+    return deviceRequest(query, void 0, false, signal);
   }
   function setupCloud() {
     const recovery = new URLSearchParams(location.hash.slice(1));
@@ -26538,7 +26531,11 @@
   }
   async function deviceResult(response) {
     const data = await response.json().catch(() => null);
-    if (!response.ok || !data) throw Error(data?.error || "O servi\xE7o de libera\xE7\xE3o n\xE3o respondeu.");
+    if (!response.ok || !data) {
+      const error = Error(data?.error || "O servi\xE7o de libera\xE7\xE3o n\xE3o respondeu.");
+      error.answered = !response.ok;
+      throw error;
+    }
     return data;
   }
   async function checkCloudDevice(recordAccess) {
@@ -26598,22 +26595,39 @@
     let checking = false;
     let shown = false;
     let pendingCode = "";
-    const apply = async (state) => {
+    let catalogPending = true;
+    const lock = () => {
+      if (!shown) return;
+      closeProject();
+      $("catalog").hidden = true;
+      $("profile-open").hidden = true;
+      if ($("profile-dialog").open) $("profile-dialog").close();
+      projects = [];
+      cloudCovers.clear();
+      shown = false;
+    };
+    const apply = async (state, offline = false) => {
       if (state.state === "approved") {
-        if (!offlineCatalog) {
+        if (!offline) {
           prepareInstalledAccess();
           await recordDeviceLease(state);
         }
-        if (!shown) {
-          await prepareApp();
+        if (shown) {
+          if (offline !== offlineCatalog || catalogPending && !offline) {
+            await reloadCloudCatalog(offline);
+            catalogPending = offline;
+          }
+        } else {
+          await prepareApp(offline);
           shown = true;
+          catalogPending = offline;
           const profileButton = $("profile-open");
           profile.name = state.name || "Meu acesso";
           profileButton.textContent = profile.name;
           const dialog = $("profile-dialog");
           const close = deviceLabel("Fechar", "button");
           close.onclick = () => dialog.close();
-          dialog.replaceChildren(deviceLabel("Meu acesso", "h2"), deviceLabel(profile.name), deviceLabel("Aparelho liberado"), close);
+          dialog.replaceChildren(deviceLabel("Meu acesso", "h2"), deviceLabel(profile.name), deviceLabel("Aparelho liberado"), deviceLabel("Vers\xE3o " + appVersion), close);
           profileButton.onclick = () => dialog.showModal();
           profileButton.hidden = false;
         }
@@ -26621,15 +26635,7 @@
       }
       document.cookie = installCookie + "=; Path=/acervo-link/; Max-Age=0; Secure; SameSite=Strict";
       await invalidateOfflineAccess();
-      if (shown) {
-        closeProject();
-        $("catalog").hidden = true;
-        $("profile-open").hidden = true;
-        if ($("profile-dialog").open) $("profile-dialog").close();
-        projects = [];
-        cloudCovers.clear();
-        shown = false;
-      }
+      lock();
       gate.hidden = false;
       title.textContent = "Libera\xE7\xE3o deste aparelho";
       check.textContent = "Verificar libera\xE7\xE3o";
@@ -26643,44 +26649,62 @@
     function resume() {
       if (document.hidden) return;
       accessPending = true;
+      catalogPending = true;
+      void registration?.update().catch(() => {
+      });
       void refresh();
+    }
+    const offlineNotice = "Mostrando s\xF3 os favoritos salvos neste aparelho.";
+    async function openSaved(weakSignal) {
+      const cached = await getOfflineAccess();
+      if (!cached) {
+        if (shown && offlineCatalog) lock();
+        return false;
+      }
+      if (!shown && weakSignal && !(await Promise.all([...favorites()].map(getOfflineProject))).some(Boolean)) return false;
+      if (!shown || !weakSignal && !offlineCatalog) {
+        await apply(cached, true);
+        if (!$("message").textContent) message((weakSignal ? "Sinal fraco. " : "Sem internet. ") + offlineNotice);
+      }
+      window.acervoStartup.ready();
+      return true;
     }
     async function refresh() {
       if (checking) return;
       checking = true;
       try {
         if (!navigator.onLine) {
-          const cached = await getOfflineAccess();
-          if (!cached) {
-            if (shown) await apply({ state: "expired" });
-            throw Error("Conecte \xE0 internet para abrir o acervo.");
-          }
-          if (!shown || !offlineCatalog) {
-            offlineCatalog = true;
-            shown = false;
-            await apply(cached);
-          }
-          window.acervoStartup.ready();
-          return;
-        }
-        if (offlineCatalog) {
-          offlineCatalog = false;
-          shown = false;
-          closeProject();
+          if (await openSaved(false)) return;
+          lock();
+          throw Error("Conecte \xE0 internet para abrir o acervo.");
         }
         const recordAccess = accessPending && !document.hidden;
         if (recordAccess) accessPending = false;
         let state;
+        const check2 = checkCloudDevice(recordAccess);
         try {
-          state = await checkCloudDevice(recordAccess);
-        } catch {
+          if (!shown) {
+            const slow = await Promise.race([
+              check2.then(() => false, () => false),
+              new Promise((resolve) => setTimeout(resolve, 4e3, true))
+            ]);
+            if (slow) await openSaved(true).catch(() => {
+            });
+          }
+          state = await check2;
+        } catch (error) {
           if (recordAccess) accessPending = true;
+          if (!error.answered && await openSaved(true).catch(() => false)) return;
+          if (error.answered && offlineCatalog) lock();
           throw Error("N\xE3o foi poss\xEDvel consultar a libera\xE7\xE3o. Confira a conex\xE3o e tente novamente.");
         }
         try {
           await apply(state);
           window.acervoStartup.ready();
+          if ($("message").textContent.endsWith(offlineNotice)) message();
+          if (shown) void syncCloudFavorites();
         } catch {
+          if (await openSaved(true).catch(() => false)) return;
           throw Error("Aparelho liberado, mas o cat\xE1logo n\xE3o carregou. Tente novamente.");
         }
       } catch (error) {
@@ -26783,14 +26807,48 @@
   var offlineLease = null;
   var leaseKey = "nuvem-device-lease-v1";
   var offlinePrefix = "nuvem-favorite-v1:";
-  var oneDay = 24 * 60 * 60 * 1e3;
+  var offlinePeriod = 7 * 24 * 60 * 60 * 1e3;
+  var catalogKey = "nuvem-last-catalog-v1";
+  var retryDelay = 2 * 60 * 1e3;
   var offlineJobs = /* @__PURE__ */ new Set();
+  var favoriteAttempts = /* @__PURE__ */ new Map();
+  var lastCatalog = null;
+  var pendingProject = null;
+  var syncingFavorites = false;
   if ("serviceWorker" in navigator && !location.pathname.endsWith("/admin.html")) {
-    navigator.serviceWorker.register("sw.js").catch(() => {
+    const pageVersion = document.querySelector('script[src*="app.js?v="]')?.src.split("v=")[1];
+    navigator.serviceWorker.register("sw.js").then((value) => {
+      registration = value;
+    }).catch(() => {
     });
+    navigator.serviceWorker.addEventListener("controllerchange", async () => {
+      const worker = navigator.serviceWorker.controller;
+      if (worker && worker.state !== "activated") {
+        await new Promise((resolve) => worker.addEventListener("statechange", () => {
+          if (worker.state === "activated" || worker.state === "redundant") resolve();
+        }));
+      }
+      if (pageVersion && !await caches.has("acervo-nuvem-shell-" + pageVersion)) $("update-banner").hidden = false;
+    });
+    $("update-app").onclick = () => {
+      if (downloadBusy.size) {
+        message("Aguarde o download terminar antes de atualizar.");
+        return;
+      }
+      location.reload();
+    };
+  }
+  async function withTimeout(ms, run) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), ms);
+    try {
+      return await run(controller.signal);
+    } finally {
+      clearTimeout(timer);
+    }
   }
   async function recordDeviceLease(device) {
-    offlineLease = { state: "approved", name: device.name, code: device.code, device: deviceSecret(), until: Date.now() + oneDay };
+    offlineLease = { state: "approved", name: device.name, code: device.code, device: deviceSecret(), until: Date.now() + offlinePeriod };
     await setting(leaseKey, offlineLease).catch(() => {
     });
   }
@@ -26809,20 +26867,106 @@
     const copy = await setting(offlinePrefix + id).catch(() => null);
     return copy?.device === deviceSecret() ? copy : null;
   }
-  async function loadCloudCatalog() {
-    const copies = await Promise.all([...favorites()].map(getOfflineProject));
-    if (offlineCatalog) {
-      projects = sortAcervoByCode(copies.filter(Boolean).map((copy) => copy.project));
+  function searchableProject(project) {
+    const code = String(project.shortCode || "");
+    return { ...project, code, searchAliases: [code.replace(/[^A-Za-z0-9]/g, "")] };
+  }
+  async function loadCloudCatalog(offline) {
+    const copies = (await Promise.all([...favorites()].map(getOfflineProject))).filter(Boolean);
+    let next;
+    if (offline) {
+      lastCatalog = await setting(catalogKey).catch(() => null);
+      next = copies.map((copy) => searchableProject(copy.project));
     } else {
-      const response = await cloudRead("");
-      if (!response.ok) throw Error("N\xE3o foi poss\xEDvel consultar o cat\xE1logo.");
-      projects = sortAcervoByCode((await response.json()).map((p) => ({
+      const rows = await withTimeout(15e3, async (signal) => {
+        const response = await cloudRead("", signal);
+        if (!response.ok) throw Error("N\xE3o foi poss\xEDvel consultar o cat\xE1logo.");
+        return response.json();
+      });
+      next = rows.map((p) => searchableProject({
         ...p,
         pdf: p.pdf ? { id: p.id, code: p.shortCode, kind: "pdf", version: p.documentDate } : null,
         model: p.model ? { id: p.id, code: p.shortCode, kind: "model", version: p.documentDate } : null
-      })));
+      }));
+      lastCatalog = {
+        at: Date.now(),
+        versions: Object.fromEntries(next.map((p) => [p.id, { documentDate: p.documentDate, revision: p.revision }]))
+      };
+      await setting(catalogKey, lastCatalog).catch(() => {
+      });
     }
-    saved = new Set(copies.filter((copy) => copy && projects.some((p) => p.id === copy.project.id && p.documentDate === copy.project.documentDate)).map((copy) => copy.project.id));
+    for (const project of projects) {
+      if (next.find((p) => p.id === project.id)?.documentDate !== project.documentDate) cloudCovers.delete(project.id);
+    }
+    offlineCatalog = offline;
+    projects = sortAcervoByCode(next);
+    saved = new Set(copies.filter((copy) => projects.some((p) => p.id === copy.project.id && p.documentDate === copy.project.documentDate)).map((copy) => copy.project.id));
+  }
+  function showCloudCatalog() {
+    filterControls.setOptions([
+      { value: "", label: "Todos os tipos", count: projects.length },
+      ...CATEGORIES.map(([value, label]) => ({ value, label, count: projects.filter((p) => projectCategory(p) === value).length }))
+    ]);
+    renderCards();
+    updateConnection();
+  }
+  async function reloadCloudCatalog(offline) {
+    const describe = () => JSON.stringify([offlineCatalog, projects, [...saved]]);
+    const before = describe();
+    await loadCloudCatalog(offline);
+    if (before !== describe()) showCloudCatalog();
+    if (!selected || offline) {
+      updateDownload();
+      return;
+    }
+    const current = projects.find((p) => p.id === selected.id);
+    pendingProject = current && current.documentDate !== selected.documentDate ? current : null;
+    if (!current) message("Este projeto n\xE3o est\xE1 mais no acervo.");
+    updateDownload();
+    showPendingProject();
+  }
+  function showPendingProject() {
+    if (!pendingProject || $("panel-pdf").open || $("panel-model").open) return;
+    const project = pendingProject;
+    pendingProject = null;
+    if (selected?.id !== project.id) return;
+    openProject(project);
+    message("Este projeto foi atualizado. Voc\xEA est\xE1 vendo a revis\xE3o " + project.revision + ".");
+  }
+  for (const id of ["panel-pdf", "panel-model"]) $(id).addEventListener("close", showPendingProject);
+  function updateConnection() {
+    const online = navigator.onLine && !offlineCatalog;
+    $("connection").textContent = online ? "Online" : "Offline";
+    $("connection").setAttribute("aria-label", online ? "Conectado \xE0 internet" : "Sem conex\xE3o com o acervo");
+  }
+  function savedCopyWarning(project) {
+    if (!offlineCatalog || !lastCatalog) return "";
+    const latest = lastCatalog.versions[project.id];
+    if (!latest) return "Este projeto saiu do acervo";
+    if (latest.documentDate === project.documentDate) return "";
+    return latest.revision !== project.revision ? "Desatualizado: j\xE1 existe a revis\xE3o " + latest.revision : "Desatualizado: j\xE1 existe uma publica\xE7\xE3o mais nova";
+  }
+  function savedBadge(project) {
+    return savedCopyWarning(project) || "Dispon\xEDvel offline";
+  }
+  function savedCopySuffix(project) {
+    const warning = savedCopyWarning(project);
+    return warning ? " \xB7 \u26A0 " + warning : "";
+  }
+  function updateDownload() {
+    if (!selected) return;
+    const warning = savedCopyWarning(selected);
+    let text = "";
+    if (downloadBusy.has(selected.id)) text = "Salvando\u2026";
+    else if (saved.has(selected.id)) {
+      text = "Dispon\xEDvel offline";
+      if (warning) text = "\u26A0 " + warning + ". Conecte \xE0 internet para atualizar.";
+      else if (offlineCatalog) {
+        text += (lastCatalog ? " \xB7 Conferido em " + new Date(lastCatalog.at).toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "short" }) : "") + ". Pode haver revis\xE3o mais nova.";
+      }
+    }
+    $("download-status").textContent = text;
+    $("pdf-title").textContent = selected.shortCode + " \xB7 Desenho t\xE9cnico" + (warning ? " \xB7 \u26A0 Desatualizado" : "");
   }
   async function fetchCloudAsset(asset) {
     const link = await cloudRead("?" + new URLSearchParams({ code: asset.code, asset: asset.kind }));
@@ -26832,15 +26976,20 @@
     return response.arrayBuffer();
   }
   async function readCloudAsset(asset) {
-    if (!offlineCatalog && navigator.onLine) return fetchCloudAsset(asset);
-    if (!await getOfflineAccess()) throw Error("Conecte \xE0 internet para renovar a libera\xE7\xE3o.");
-    const copy = await getOfflineProject(asset.id);
+    const online = !offlineCatalog && navigator.onLine;
+    const allowed = await getOfflineAccess();
+    if (!allowed && !online) throw Error("Conecte \xE0 internet para renovar a libera\xE7\xE3o.");
+    const copy = allowed ? await getOfflineProject(asset.id) : null;
     const bytes2 = copy?.project.documentDate === asset.version ? copy[asset.kind] : null;
+    if (!bytes2 && online) return fetchCloudAsset(asset);
     if (!bytes2) throw Error("Este arquivo precisa ser salvo nos Favoritos com internet.");
     return bytes2;
   }
   async function toggleCloudFavorite(id) {
-    if (offlineJobs.has(id)) return;
+    if (offlineJobs.has(id)) {
+      message("Aguarde terminar de salvar.");
+      return;
+    }
     const item = projects.find((p) => p.id === id);
     if (!item) return;
     const current = favorites();
@@ -26873,9 +27022,29 @@
     if (offlineCatalog || !navigator.onLine) {
       renderCards();
       updateFavorite();
-      message("Conecte \xE0 internet e favorite novamente para salvar os arquivos.");
+      message("Favorito marcado. Os arquivos ser\xE3o salvos quando houver internet.");
       return;
     }
+    await saveCloudFavorite(item);
+  }
+  async function syncCloudFavorites() {
+    if (syncingFavorites) return;
+    syncingFavorites = true;
+    try {
+      for (const item of projects) {
+        if (offlineCatalog || !navigator.onLine) break;
+        if (!favorites().has(item.id) || saved.has(item.id) || offlineJobs.has(item.id)) continue;
+        const attempt = favoriteAttempts.get(item.id);
+        if (attempt?.version === item.documentDate && Date.now() - attempt.at < retryDelay) continue;
+        await saveCloudFavorite(item, true);
+      }
+    } finally {
+      syncingFavorites = false;
+    }
+  }
+  async function saveCloudFavorite(item, automatic = false) {
+    const id = item.id;
+    favoriteAttempts.set(id, { version: item.documentDate, at: Date.now() });
     offlineJobs.add(id);
     downloadBusy.add(id);
     renderCards();
@@ -26902,12 +27071,13 @@
       const pdf2 = await fetchCloudAsset(item.pdf);
       const model = item.model ? await fetchCloudAsset(item.model) : null;
       if (!offlineLease || offlineLease.until <= Date.now()) throw Error("A libera\xE7\xE3o precisa ser verificada novamente.");
+      const updated = automatic && !!await getOfflineProject(id);
       await setting(offlinePrefix + id, { device: deviceSecret(), project: item, pdf: pdf2, model });
-      recordCloudUsage(item, "offline");
-      saved.add(id);
-      message(item.shortCode + " dispon\xEDvel offline.");
+      if (!updated) recordCloudUsage(item, "offline");
+      if (projects.some((p) => p.id === id && p.documentDate === item.documentDate)) saved.add(id);
+      message(item.shortCode + (updated ? " atualizado para a revis\xE3o " + item.revision + " e dispon\xEDvel offline." : " dispon\xEDvel offline."));
     } catch (error) {
-      message("Favorito marcado. " + error.message + " Desmarque e favorite novamente para repetir o envio.");
+      if (!automatic) message("Favorito marcado. " + error.message + " O app tenta salvar de novo sozinho.");
     } finally {
       offlineJobs.delete(id);
       downloadBusy.delete(id);
@@ -26915,4 +27085,5 @@
       updateDownload();
     }
   }
+  startCloudAccess();
 })();
