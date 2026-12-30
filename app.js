@@ -26224,7 +26224,7 @@
     const number = (project) => Number(code(project).match(/[0-9]+$/)?.[0] ?? -1);
     return [...projects2].sort((a, b) => number(b) - number(a) || code(a).localeCompare(code(b), "pt-BR"));
   }
-  var appVersion = "0.0.40";
+  var appVersion = "0.0.42";
   var cloudUrl = "https://bwpdybwvaleeirxexdks.supabase.co";
   var publicKey2 = "sb_publishable_9XE96kSmkMVKgdOIxrnzvw_on764Ebn";
   var accessToken;
