@@ -26224,7 +26224,7 @@
     const number = (project) => Number(code(project).match(/[0-9]+$/)?.[0] ?? -1);
     return [...projects2].sort((a, b) => number(b) - number(a) || code(a).localeCompare(code(b), "pt-BR"));
   }
-  var appVersion = "0.0.36";
+  var appVersion = "0.0.40";
   var cloudUrl = "https://bwpdybwvaleeirxexdks.supabase.co";
   var publicKey2 = "sb_publishable_9XE96kSmkMVKgdOIxrnzvw_on764Ebn";
   var accessToken;
@@ -27415,5 +27415,45 @@
       applyUpdate();
     }
   }
+  function setupAndroidBack() {
+    if (!/Android/i.test(navigator.userAgent)) return;
+    const panels = ["panel-pdf", "panel-model"].map((id) => $(id));
+    const steps = () => (selected ? 1 : 0) + (selected && panels.some((panel) => panel.open) ? 1 : 0);
+    const recorded = () => history.state?.acervoPasso || 0;
+    let returning = false;
+    let returnTimer = 0;
+    const sync = () => {
+      if (returning) return;
+      const wanted = steps();
+      if (wanted > recorded()) {
+        for (let step = recorded() + 1; step <= wanted; step++) history.pushState({ acervoPasso: step }, "");
+      } else if (wanted < recorded()) {
+        returning = true;
+        clearTimeout(returnTimer);
+        returnTimer = setTimeout(() => {
+          returning = false;
+          sync();
+        }, 1e3);
+        history.go(wanted - recorded());
+      }
+    };
+    window.addEventListener("popstate", () => {
+      if (returning) {
+        returning = false;
+        clearTimeout(returnTimer);
+      } else {
+        const target = recorded();
+        if (steps() > target && $("panel-pdf").open) closePDF();
+        if (steps() > target && $("panel-model").open) closeModel();
+        if (steps() > target) closeProject();
+      }
+      sync();
+    });
+    const watcher = new MutationObserver(sync);
+    watcher.observe(document.body, { attributes: true, attributeFilter: ["class"] });
+    for (const panel of panels) watcher.observe(panel, { attributes: true, attributeFilter: ["open"] });
+    sync();
+  }
+  setupAndroidBack();
   startCloudAccess();
 })();
