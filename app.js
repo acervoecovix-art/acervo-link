@@ -25666,7 +25666,7 @@
       body.append(code, title, dimensions, badges);
       const footer = document.createElement("div");
       footer.className = "card-footer";
-      footer.textContent = "Entrar na pasta \u2192";
+      footer.textContent = "Abrir projeto \u2192";
       button.append(preview, body, footer);
       button.onclick = () => openProject(p);
       const favorite = document.createElement("button");
@@ -25679,7 +25679,7 @@
       article.append(button, favorite);
       $("cards").append(article);
     }
-    $("results").textContent = visible.length + " pasta" + (visible.length === 1 ? " encontrada" : "s encontradas");
+    $("results").textContent = visible.length + " projeto" + (visible.length === 1 ? " encontrado" : "s encontrados");
     $("empty").hidden = visible.length > 0;
   }
   async function refreshSaved() {
@@ -26224,7 +26224,7 @@
     const number = (project) => Number(code(project).match(/[0-9]+$/)?.[0] ?? -1);
     return [...projects2].sort((a, b) => number(b) - number(a) || code(a).localeCompare(code(b), "pt-BR"));
   }
-  var appVersion = "0.0.35";
+  var appVersion = "0.0.36";
   var cloudUrl = "https://bwpdybwvaleeirxexdks.supabase.co";
   var publicKey2 = "sb_publishable_9XE96kSmkMVKgdOIxrnzvw_on764Ebn";
   var accessToken;
