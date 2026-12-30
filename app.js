@@ -118,6 +118,9 @@
     };
   }
 
+  // config.built.js
+  var CONFIG = { version: "0.1.5", environment: "production", endpoint: "https://qeiyhqqepevmxsmkiyct.supabase.co/functions/v1/acervo-prod", authUrl: "https://qeiyhqqepevmxsmkiyct.supabase.co/auth/v1", publishableKey: "sb_publishable_tf_01psl7-b8amN0_-bcOg_xjXViAtt", signer: { "kty": "EC", "x": "rS8JSoZwuokg09xwN0RWa2qznc2BuSaLrF5mOaguo84", "y": "wjpZy4SStOgXbKO5xX69Nk4EkksBgLZmUB45Or_STys", "crv": "P-256" } };
+
   // request-identity.js
   function normalizeRequestIdentity(value) {
     const name = typeof value?.name === "string" ? value.name.trim() : "";
@@ -127,8 +130,92 @@
     return { name, employee_number };
   }
 
-  // config.built.js
-  var CONFIG = { version: "0.1.5", environment: "production", endpoint: "https://qeiyhqqepevmxsmkiyct.supabase.co/functions/v1/acervo-prod", authUrl: "https://qeiyhqqepevmxsmkiyct.supabase.co/auth/v1", publishableKey: "sb_publishable_tf_01psl7-b8amN0_-bcOg_xjXViAtt", signer: { "kty": "EC", "x": "rS8JSoZwuokg09xwN0RWa2qznc2BuSaLrF5mOaguo84", "y": "wjpZy4SStOgXbKO5xX69Nk4EkksBgLZmUB45Or_STys", "crv": "P-256" } };
+  // core.js
+  var OBJECT_CACHE = "acervo-prod-objects-v1";
+  var AAD = new TextEncoder().encode("acervo-prod-v1");
+  function normalize(s) {
+    return s.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+  }
+  function matches(project, query) {
+    const dimensions = project.dimensionsNominalMm || [];
+    const text = normalize([project.title, project.code, dimensions.join(" "), dimensions.join("x"), ...project.searchAliases || []].join(" "));
+    return normalize(query).split(" ").filter(Boolean).every((w) => text.includes(w));
+  }
+  function projectAssets(project) {
+    return [project.pdf, project.model].filter(Boolean);
+  }
+  async function unseal(buffer, key3, sha256) {
+    await assertAccess();
+    const bytes2 = new Uint8Array(buffer);
+    if (bytes2.length < 32 || new TextDecoder().decode(bytes2.subarray(0, 4)) !== "ACV2") throw Error("Arquivo incompleto. Conecte-se e tente novamente.");
+    let clear;
+    try {
+      clear = await crypto.subtle.decrypt({ name: "AES-GCM", iv: bytes2.subarray(4, 16), additionalData: AAD, tagLength: 128 }, key3, bytes2.subarray(16));
+    } catch {
+      throw Error("N\xE3o foi poss\xEDvel abrir com esta chave. Confira o link completo.");
+    }
+    if (typeof DecompressionStream === "undefined") throw Error("Atualize o navegador para abrir o acervo.");
+    const result = await new Response(new Blob([clear]).stream().pipeThrough(new DecompressionStream("gzip"))).arrayBuffer();
+    if (sha256) {
+      const digest = [...new Uint8Array(await crypto.subtle.digest("SHA-256", result))].map((x) => x.toString(16).padStart(2, "0")).join("");
+      if (digest !== sha256) throw Error("O conte\xFAdo est\xE1 incompleto. Conecte-se e baixe novamente.");
+    }
+    return result;
+  }
+  async function database() {
+    return new Promise((resolve, reject) => {
+      const r = indexedDB.open("acervo-prod-local-v1", 1);
+      r.onupgradeneeded = () => r.result.createObjectStore("settings");
+      r.onsuccess = () => resolve(r.result);
+      r.onerror = () => reject(Error("N\xE3o foi poss\xEDvel guardar os dados neste navegador. Verifique o modo privado e o espa\xE7o dispon\xEDvel."));
+    });
+  }
+  async function setting(name, value) {
+    const db = await database();
+    try {
+      return await new Promise((resolve, reject) => {
+        const tx = db.transaction("settings", arguments.length > 1 ? "readwrite" : "readonly"), store = tx.objectStore("settings"), r = arguments.length > 1 ? store.put(value, name) : store.get(name);
+        let result;
+        r.onsuccess = () => {
+          result = r.result;
+        };
+        tx.oncomplete = () => resolve(result);
+        tx.onerror = () => reject(tx.error);
+        tx.onabort = () => reject(tx.error || Error("N\xE3o foi poss\xEDvel guardar os dados."));
+      });
+    } finally {
+      db.close();
+    }
+  }
+  async function isDownloaded(project) {
+    const assets = projectAssets(project);
+    if (!assets.length) return false;
+    const cache = await caches.open(OBJECT_CACHE);
+    for (const asset of assets) if (!await cache.match(new URL(asset.file, location.href).href)) return false;
+    return true;
+  }
+  async function downloadProject(project, key3, onProgress = () => {
+  }) {
+    const cache = await caches.open(OBJECT_CACHE), added = [];
+    try {
+      for (const [i, asset] of projectAssets(project).entries()) {
+        onProgress(i === 0 ? "Baixando PDF\u2026" : "Baixando modelo 3D\u2026");
+        const url = new URL(asset.file, location.href).href;
+        if (await cache.match(url)) continue;
+        const response = await fetch(url, { credentials: "omit", referrerPolicy: "no-referrer" });
+        if (!response.ok) throw Error("N\xE3o foi poss\xEDvel baixar o projeto.");
+        const data = await response.arrayBuffer();
+        await unseal(data, key3, asset.sha256);
+        await cache.put(url, new Response(data, { headers: { "Content-Type": "application/octet-stream" } }));
+        added.push(url);
+      }
+      onProgress(project.model ? "PDF e modelo 3D dispon\xEDveis offline." : "PDF dispon\xEDvel offline.");
+    } catch (e) {
+      await Promise.all(added.map((url) => cache.delete(url)));
+      if (e.name === "QuotaExceededError") throw Error("Falta espa\xE7o no aparelho. Remova alguns projetos baixados e tente novamente.");
+      throw e;
+    }
+  }
 
   // ../shared/crypto.mjs
   var bytes = (text) => new TextEncoder().encode(text);
@@ -280,110 +367,6 @@
     claims = null;
     key = null;
     await setting("license", null);
-  }
-
-  // core.js
-  var OBJECT_CACHE = "acervo-prod-objects-v1";
-  var AAD = new TextEncoder().encode("acervo-prod-v1");
-  function normalize(s) {
-    return s.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
-  }
-  function matches(project, query) {
-    const dimensions = project.dimensionsNominalMm || [];
-    const text = normalize([project.title, project.code, dimensions.join(" "), dimensions.join("x"), ...project.searchAliases || []].join(" "));
-    return normalize(query).split(" ").filter(Boolean).every((w) => text.includes(w));
-  }
-  function projectAssets(project) {
-    return [project.pdf, project.model].filter(Boolean);
-  }
-  async function unseal(buffer, key3, sha256) {
-    await assertAccess();
-    const bytes2 = new Uint8Array(buffer);
-    if (bytes2.length < 32 || new TextDecoder().decode(bytes2.subarray(0, 4)) !== "ACV2") throw Error("Arquivo incompleto. Conecte-se e tente novamente.");
-    let clear;
-    try {
-      clear = await crypto.subtle.decrypt({ name: "AES-GCM", iv: bytes2.subarray(4, 16), additionalData: AAD, tagLength: 128 }, key3, bytes2.subarray(16));
-    } catch {
-      throw Error("N\xE3o foi poss\xEDvel abrir com esta chave. Confira o link completo.");
-    }
-    if (typeof DecompressionStream === "undefined") throw Error("Atualize o navegador para abrir o acervo.");
-    const result = await new Response(new Blob([clear]).stream().pipeThrough(new DecompressionStream("gzip"))).arrayBuffer();
-    if (sha256) {
-      const digest = [...new Uint8Array(await crypto.subtle.digest("SHA-256", result))].map((x) => x.toString(16).padStart(2, "0")).join("");
-      if (digest !== sha256) throw Error("O conte\xFAdo est\xE1 incompleto. Conecte-se e baixe novamente.");
-    }
-    return result;
-  }
-  async function database() {
-    return new Promise((resolve, reject) => {
-      const r = indexedDB.open("acervo-prod-local-v1", 1);
-      r.onupgradeneeded = () => r.result.createObjectStore("settings");
-      r.onsuccess = () => resolve(r.result);
-      r.onerror = () => reject(Error("N\xE3o foi poss\xEDvel guardar os dados neste navegador. Verifique o modo privado e o espa\xE7o dispon\xEDvel."));
-    });
-  }
-  async function setting(name, value) {
-    const db = await database();
-    try {
-      return await new Promise((resolve, reject) => {
-        const tx = db.transaction("settings", arguments.length > 1 ? "readwrite" : "readonly"), store = tx.objectStore("settings"), r = arguments.length > 1 ? store.put(value, name) : store.get(name);
-        let result;
-        r.onsuccess = () => {
-          result = r.result;
-        };
-        tx.oncomplete = () => resolve(result);
-        tx.onerror = () => reject(tx.error);
-        tx.onabort = () => reject(tx.error || Error("N\xE3o foi poss\xEDvel guardar os dados."));
-      });
-    } finally {
-      db.close();
-    }
-  }
-  async function isDownloaded(project) {
-    const assets = projectAssets(project);
-    if (!assets.length) return false;
-    const cache = await caches.open(OBJECT_CACHE);
-    for (const asset of assets) if (!await cache.match(new URL(asset.file, location.href).href)) return false;
-    return true;
-  }
-  async function downloadProject(project, key3, onProgress = () => {
-  }) {
-    const cache = await caches.open(OBJECT_CACHE), added = [];
-    try {
-      for (const [i, asset] of projectAssets(project).entries()) {
-        onProgress(i === 0 ? "Baixando PDF\u2026" : "Baixando modelo 3D\u2026");
-        const url = new URL(asset.file, location.href).href;
-        if (await cache.match(url)) continue;
-        const response = await fetch(url, { credentials: "omit", referrerPolicy: "no-referrer" });
-        if (!response.ok) throw Error("N\xE3o foi poss\xEDvel baixar o projeto.");
-        const data = await response.arrayBuffer();
-        await unseal(data, key3, asset.sha256);
-        await cache.put(url, new Response(data, { headers: { "Content-Type": "application/octet-stream" } }));
-        added.push(url);
-      }
-      onProgress(project.model ? "PDF e modelo 3D dispon\xEDveis offline." : "PDF dispon\xEDvel offline.");
-    } catch (e) {
-      await Promise.all(added.map((url) => cache.delete(url)));
-      if (e.name === "QuotaExceededError") throw Error("Falta espa\xE7o no aparelho. Remova alguns projetos baixados e tente novamente.");
-      throw e;
-    }
-  }
-
-  // catalog-filters.js
-  var CATEGORIES = [["tower", "Torres"], ["walkway", "Passarelas"], ["stairs", "Escadas"], ["lifting", "I\xE7amento"], ["accessories", "Acess\xF3rios"], ["fall-protection", "Prote\xE7\xE3o contra quedas"], ["structures", "Outras estruturas"]];
-  function projectCategory(p) {
-    if (CATEGORIES.some(([id]) => id === p.category)) return p.category;
-    const title = normalize(p.title);
-    if (/pau de carga|icamento/.test(title)) return "lifting";
-    if (/queda|restricao|ancoragem|linha de vida/.test(title)) return "fall-protection";
-    if (/acessorio/.test(title)) return "accessories";
-    if (/passarela/.test(title)) return "walkway";
-    if (/escada/.test(title)) return "stairs";
-    if (/torre|rodizio/.test(title)) return "tower";
-    return "structures";
-  }
-  function filterProjects(projects2, query, options = {}, favorites2 = /* @__PURE__ */ new Set(), saved2 = /* @__PURE__ */ new Set()) {
-    return projects2.filter((p) => (!options.category || projectCategory(p) === options.category) && (!options.favoritesOnly || favorites2.has(p.id)) && (!options.offlineOnly || saved2.has(p.id)) && matches(p, query));
   }
 
   // pdf-gestures.js
@@ -25555,6 +25538,43 @@
   var __webpack_exports__version = __webpack_exports__.version;
 
   // app.js
+  var CATEGORIES = [
+    ["torre", "Torre"],
+    ["passarela", "Passarela"],
+    ["pau de carga", "Pau de carga"],
+    ["escada coletiva", "Escada coletiva"],
+    ["escada marinheiro", "Escada marinheiro"],
+    ["linha de vida", "Linha de vida"],
+    ["bases e outros", "Bases e outros"]
+  ];
+  function projectCategory(project) {
+    const chosen = normalize(String(project.category || ""));
+    if (CATEGORIES.some(([id]) => id === chosen)) return chosen;
+    const title = normalize(String(project.title || ""));
+    const found = title.match(/\b(torre|passarela|pau de carga|escada|linha de vida)\b/)?.[1];
+    if (found === "escada") return /marinheiro/.test(title) ? "escada marinheiro" : "escada coletiva";
+    return found || "bases e outros";
+  }
+  function categoryOptions(list) {
+    return [
+      { value: "", label: "Todos os tipos", count: list.length },
+      ...CATEGORIES.map(([value, label]) => ({ value, label, count: list.filter((p) => projectCategory(p) === value).length })).filter((option) => option.count > 0)
+    ];
+  }
+  function filterProjects(list, query, options = {}, marked = /* @__PURE__ */ new Set(), stored = /* @__PURE__ */ new Set()) {
+    return list.filter((p) => (!options.category || projectCategory(p) === options.category) && (!options.favoritesOnly || marked.has(p.id)) && (!options.offlineOnly || stored.has(p.id)) && matches(p, query));
+  }
+  function searchableProject(project) {
+    const code = String(project.shortCode || "");
+    return { ...project, code, searchAliases: [code.replace(/[^A-Za-z0-9]/g, "")] };
+  }
+  function cloudPublicationDate(value) {
+    if (!value) return "";
+    if (!/^\d{4}-\d{2}-\d{2}/.test(value)) return " \xB7 " + value;
+    const date = new Date(value);
+    if (Number.isNaN(date.getTime())) return "";
+    return " \xB7 Publicado em " + date.toLocaleDateString("pt-BR", { timeZone: "America/Sao_Paulo" });
+  }
   var $ = (id) => document.getElementById(id);
   var catalogPosition = createCatalogPosition({ cardForId: (id) => [...$("cards").children].find((card) => card.dataset.projectId === id) });
   preventPageZoom();
@@ -25675,7 +25695,7 @@
     $("model-preview-space").replaceChildren();
   }
   function previewModel(project) {
-    if (!offlineCatalog) {
+    if (!offlineCatalog || !saved.has(project.id)) {
       void previewCloudModel(project);
       return;
     }
@@ -25747,6 +25767,7 @@
   }
   function closeProject() {
     clearModelPreview();
+    queueMicrotask(applyUpdate);
     generation++;
     destroyModel();
     destroyPDF();
@@ -26009,7 +26030,7 @@
   }
   async function prepareApp(offline) {
     await loadCloudCatalog(offline);
-    filterControls.setOptions([{ value: "", label: "Todos os tipos", count: projects.length }, ...CATEGORIES.map(([value, label]) => ({ value, label, count: projects.filter((p) => projectCategory(p) === value).length }))]);
+    filterControls.setOptions(categoryOptions(projects));
     $("gate").hidden = true;
     $("catalog").hidden = false;
     $("project").hidden = true;
@@ -26203,7 +26224,7 @@
     const number = (project) => Number(code(project).match(/[0-9]+$/)?.[0] ?? -1);
     return [...projects2].sort((a, b) => number(b) - number(a) || code(a).localeCompare(code(b), "pt-BR"));
   }
-  var appVersion = "0.0.33";
+  var appVersion = "0.0.34";
   var cloudUrl = "https://bwpdybwvaleeirxexdks.supabase.co";
   var publicKey2 = "sb_publishable_9XE96kSmkMVKgdOIxrnzvw_on764Ebn";
   var accessToken;
@@ -26331,12 +26352,6 @@
       }
     };
   }
-  function cloudPublicationDate(value) {
-    if (!value) return "";
-    const date = new Date(value);
-    if (Number.isNaN(date.getTime())) return "";
-    return " \xB7 Publicado em " + date.toLocaleDateString("pt-BR", { timeZone: "America/Sao_Paulo" });
-  }
   async function previewCloudSheet(project) {
     const image = $("sheet");
     image.removeAttribute("src");
@@ -26344,12 +26359,12 @@
     const hint = $("open-pdf").querySelector(".sheet-hint");
     hint.textContent = "Carregando pr\xE9via da prancha\u2026";
     try {
-      const thumbnail = await renderCloudCover(project, 1200);
+      const thumbnail = isCloudReachable() ? await coverUrl(project, "cover-pdf").catch(() => projectCover(project)) : await projectCover(project, 1200);
       if (selected !== project) return;
       if (!await showCloudImage(image, thumbnail, () => selected === project)) return;
-      hint.textContent = "\u2922 Toque para ampliar o desenho";
+      hint.textContent = needsDownload(project) ? "Conecte \xE0 internet para baixar o PDF" : "\u2922 Toque para ampliar o desenho";
     } catch {
-      if (selected === project) hint.textContent = "\u2922 Abrir PDF \xB7 Pr\xE9via indispon\xEDvel";
+      if (selected === project) hint.textContent = needsDownload(project) ? "Conecte \xE0 internet para baixar o PDF" : "\u2922 Abrir PDF \xB7 Pr\xE9via indispon\xEDvel";
     }
   }
   async function coverUrl(project, kind) {
@@ -26396,6 +26411,12 @@
     slot.replaceChildren();
     if (!project.model) return;
     const status = document.createElement("span");
+    if (needsDownload(project)) {
+      status.className = "model-preview-status";
+      status.textContent = "Conecte \xE0 internet para baixar o 3D";
+      slot.replaceChildren(status);
+      return;
+    }
     status.className = "model-preview-status";
     status.textContent = "Carregando pr\xE9via do 3D\u2026";
     slot.replaceChildren(status);
@@ -26434,7 +26455,7 @@
     if (!image) return;
     let promise = cloudCovers.get(project.id);
     if (!promise) {
-      promise = renderCloudCover(project);
+      promise = projectCover(project);
       cloudCovers.set(project.id, promise);
     }
     try {
@@ -26446,8 +26467,74 @@
       if (container.isConnected) container.textContent = "Pr\xE9via indispon\xEDvel";
     }
   }
+  var coverPrefix = "nuvem-cover-v1:";
+  var coverJobs = /* @__PURE__ */ new Map();
+  async function storedCover(project) {
+    const cover = await setting(coverPrefix + project.id).catch(() => null);
+    return cover?.version === project.documentDate ? new Blob([cover.bytes], { type: cover.type }) : null;
+  }
+  async function smallCover(blob) {
+    const url = URL.createObjectURL(blob);
+    try {
+      const image = new Image();
+      image.src = url;
+      await image.decode();
+      const scale = Math.min(1, 900 / Math.max(image.naturalWidth, image.naturalHeight));
+      const canvas = document.createElement("canvas");
+      canvas.width = Math.max(1, Math.round(image.naturalWidth * scale));
+      canvas.height = Math.max(1, Math.round(image.naturalHeight * scale));
+      const context = canvas.getContext("2d");
+      context.fillStyle = "#fff";
+      context.fillRect(0, 0, canvas.width, canvas.height);
+      context.drawImage(image, 0, 0, canvas.width, canvas.height);
+      const small = await new Promise((resolve) => canvas.toBlob(resolve, "image/jpeg", 0.82));
+      return small && small.size < blob.size ? small : blob;
+    } catch {
+      return blob;
+    } finally {
+      URL.revokeObjectURL(url);
+    }
+  }
+  function downloadCover(project) {
+    const job = project.id + " " + project.documentDate;
+    if (!coverJobs.has(job)) {
+      coverJobs.set(job, (async () => {
+        const cover = await smallCover(await coverUrl(project, "cover-pdf"));
+        await setting(coverPrefix + project.id, { version: project.documentDate, type: cover.type, bytes: await cover.arrayBuffer() }).catch(() => {
+        });
+        return cover;
+      })().finally(() => coverJobs.delete(job)));
+    }
+    return coverJobs.get(job);
+  }
+  async function projectCover(project, maxSize) {
+    const cover = await storedCover(project);
+    if (cover) return cover;
+    if (isCloudReachable()) return downloadCover(project);
+    if (needsDownload(project)) throw Error("Miniatura indispon\xEDvel.");
+    return renderCloudCover(project, maxSize);
+  }
+  var savingCovers = false;
+  var checkedCovers = /* @__PURE__ */ new Set();
+  async function syncCloudCovers() {
+    if (savingCovers) return;
+    savingCovers = true;
+    try {
+      for (const project of [...projects]) {
+        if (!isCloudReachable()) break;
+        const version2 = project.id + " " + project.documentDate;
+        if (checkedCovers.has(version2)) continue;
+        try {
+          if (!await storedCover(project)) await downloadCover(project);
+          checkedCovers.add(version2);
+        } catch {
+        }
+      }
+    } finally {
+      savingCovers = false;
+    }
+  }
   async function renderCloudCover(project, maxSize = 700) {
-    if (!offlineCatalog && navigator.onLine) return coverUrl(project, "cover-pdf");
     const bytes2 = await readLocal(project.pdf);
     __webpack_exports__GlobalWorkerOptions.workerSrc = new URL("pdfworker.js", location.href).href;
     const task = __webpack_exports__getDocument({
@@ -26654,14 +26741,14 @@
       });
       void refresh();
     }
-    const offlineNotice = "Mostrando s\xF3 os favoritos salvos neste aparelho.";
+    const offlineNotice = "PDF e 3D s\xF3 abrem nos projetos baixados.";
     async function openSaved(weakSignal) {
       const cached = await getOfflineAccess();
       if (!cached) {
         if (shown && offlineCatalog) lock();
         return false;
       }
-      if (!shown && weakSignal && !(await Promise.all([...favorites()].map(getOfflineProject))).some(Boolean)) return false;
+      if (!shown && weakSignal && !await hasSavedCatalog()) return false;
       if (!shown || !weakSignal && !offlineCatalog) {
         await apply(cached, true);
         if (!$("message").textContent) message((weakSignal ? "Sinal fraco. " : "Sem internet. ") + offlineNotice);
@@ -26702,7 +26789,7 @@
           await apply(state);
           window.acervoStartup.ready();
           if ($("message").textContent.endsWith(offlineNotice)) message();
-          if (shown) void syncCloudFavorites();
+          if (shown) void syncCloudFavorites().then(syncCloudCovers);
         } catch {
           if (await openSaved(true).catch(() => false)) return;
           throw Error("Aparelho liberado, mas o cat\xE1logo n\xE3o carregou. Tente novamente.");
@@ -26808,13 +26895,15 @@
   var leaseKey = "nuvem-device-lease-v1";
   var offlinePrefix = "nuvem-favorite-v1:";
   var offlinePeriod = 7 * 24 * 60 * 60 * 1e3;
-  var catalogKey = "nuvem-last-catalog-v1";
+  var catalogKey = "nuvem-catalog-v2";
+  var oldCatalogKey = "nuvem-last-catalog-v1";
   var retryDelay = 2 * 60 * 1e3;
   var offlineJobs = /* @__PURE__ */ new Set();
   var favoriteAttempts = /* @__PURE__ */ new Map();
   var lastCatalog = null;
   var pendingProject = null;
   var syncingFavorites = false;
+  var updateReady = false;
   if ("serviceWorker" in navigator && !location.pathname.endsWith("/admin.html")) {
     const pageVersion = document.querySelector('script[src*="app.js?v="]')?.src.split("v=")[1];
     navigator.serviceWorker.register("sw.js").then((value) => {
@@ -26828,8 +26917,13 @@
           if (worker.state === "activated" || worker.state === "redundant") resolve();
         }));
       }
-      if (pageVersion && !await caches.has("acervo-nuvem-shell-" + pageVersion)) $("update-banner").hidden = false;
+      if (pageVersion && !await caches.has("acervo-nuvem-shell-" + pageVersion)) {
+        updateReady = true;
+        applyUpdate();
+      }
     });
+    document.addEventListener("visibilitychange", applyUpdate);
+    $("profile-dialog").addEventListener("close", applyUpdate);
     $("update-app").onclick = () => {
       if (downloadBusy.size) {
         message("Aguarde o download terminar antes de atualizar.");
@@ -26837,6 +26931,16 @@
       }
       location.reload();
     };
+  }
+  function applyUpdate() {
+    if (!updateReady || document.hidden) return;
+    const busy = selected || downloadBusy.size || offlineJobs.size || document.querySelector("dialog[open]") || $("search").value.trim() || !$("gate").hidden;
+    if (busy) {
+      $("update-banner").hidden = false;
+      return;
+    }
+    updateReady = false;
+    location.reload();
   }
   async function withTimeout(ms, run) {
     const controller = new AbortController();
@@ -26867,16 +26971,21 @@
     const copy = await setting(offlinePrefix + id).catch(() => null);
     return copy?.device === deviceSecret() ? copy : null;
   }
-  function searchableProject(project) {
-    const code = String(project.shortCode || "");
-    return { ...project, code, searchAliases: [code.replace(/[^A-Za-z0-9]/g, "")] };
+  var isCloudReachable = () => !offlineCatalog && navigator.onLine;
+  var needsDownload = (project) => offlineCatalog && !saved.has(project.id);
+  async function hasSavedCatalog() {
+    const stored = await setting(catalogKey).catch(() => null);
+    return !!stored?.projects?.length || (await Promise.all([...favorites()].map(getOfflineProject))).some(Boolean);
   }
   async function loadCloudCatalog(offline) {
     const copies = (await Promise.all([...favorites()].map(getOfflineProject))).filter(Boolean);
     let next;
     if (offline) {
-      lastCatalog = await setting(catalogKey).catch(() => null);
-      next = copies.map((copy) => searchableProject(copy.project));
+      const stored = await setting(catalogKey).catch(() => null);
+      lastCatalog = stored || await setting(oldCatalogKey).catch(() => null);
+      const downloaded = new Map(copies.map((copy) => [copy.project.id, searchableProject(copy.project)]));
+      next = (stored?.projects || []).map((project) => downloaded.get(project.id) || project);
+      next.push(...[...downloaded.values()].filter((project) => !next.some((p) => p.id === project.id)));
     } else {
       const rows = await withTimeout(15e3, async (signal) => {
         const response = await cloudRead("", signal);
@@ -26890,23 +26999,27 @@
       }));
       lastCatalog = {
         at: Date.now(),
-        versions: Object.fromEntries(next.map((p) => [p.id, { documentDate: p.documentDate, revision: p.revision }]))
+        versions: Object.fromEntries(next.map((p) => [p.id, { documentDate: p.documentDate, revision: p.revision }])),
+        projects: next
       };
+      const previous = await setting(catalogKey).catch(() => null);
       await setting(catalogKey, lastCatalog).catch(() => {
       });
+      for (const old of previous?.projects || []) {
+        if (!next.some((p) => p.id === old.id)) await setting(coverPrefix + old.id, null).catch(() => {
+        });
+      }
     }
     for (const project of projects) {
       if (next.find((p) => p.id === project.id)?.documentDate !== project.documentDate) cloudCovers.delete(project.id);
     }
     offlineCatalog = offline;
     projects = sortAcervoByCode(next);
-    saved = new Set(copies.filter((copy) => projects.some((p) => p.id === copy.project.id && p.documentDate === copy.project.documentDate)).map((copy) => copy.project.id));
+    const current = (copy) => projects.some((p) => p.id === copy.project.id && p.documentDate === copy.project.documentDate);
+    saved = new Set(copies.filter(current).map((copy) => copy.project.id));
   }
   function showCloudCatalog() {
-    filterControls.setOptions([
-      { value: "", label: "Todos os tipos", count: projects.length },
-      ...CATEGORIES.map(([value, label]) => ({ value, label, count: projects.filter((p) => projectCategory(p) === value).length }))
-    ]);
+    filterControls.setOptions(categoryOptions(projects));
     renderCards();
     updateConnection();
   }
@@ -26964,26 +27077,32 @@
       else if (offlineCatalog) {
         text += (lastCatalog ? " \xB7 Conferido em " + new Date(lastCatalog.at).toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "short" }) : "") + ". Pode haver revis\xE3o mais nova.";
       }
+    } else if (needsDownload(selected)) {
+      text = "Conecte \xE0 internet para baixar o PDF" + (selected.model ? " e o 3D." : ".");
     }
     $("download-status").textContent = text;
     $("pdf-title").textContent = selected.shortCode + " \xB7 Desenho t\xE9cnico" + (warning ? " \xB7 \u26A0 Desatualizado" : "");
   }
-  async function fetchCloudAsset(asset) {
-    const link = await cloudRead("?" + new URLSearchParams({ code: asset.code, asset: asset.kind }));
+  async function fetchCloudAsset(asset, signal) {
+    const link = await cloudRead("?" + new URLSearchParams({ code: asset.code, asset: asset.kind }), signal);
     if (!link.ok) throw Error(link.status === 403 ? "Aparelho sem libera\xE7\xE3o." : "Arquivo indispon\xEDvel.");
-    const response = await fetch((await link.json()).url);
+    const response = await fetch((await link.json()).url, { signal });
     if (!response.ok) throw Error("Arquivo indispon\xEDvel.");
     return response.arrayBuffer();
   }
   async function readCloudAsset(asset) {
-    const online = !offlineCatalog && navigator.onLine;
+    const online = isCloudReachable();
     const allowed = await getOfflineAccess();
     if (!allowed && !online) throw Error("Conecte \xE0 internet para renovar a libera\xE7\xE3o.");
     const copy = allowed ? await getOfflineProject(asset.id) : null;
     const bytes2 = copy?.project.documentDate === asset.version ? copy[asset.kind] : null;
     if (!bytes2 && online) return fetchCloudAsset(asset);
-    if (!bytes2) throw Error("Este arquivo precisa ser salvo nos Favoritos com internet.");
-    return bytes2;
+    if (bytes2) return bytes2;
+    if (navigator.onLine) {
+      const file = await withTimeout(25e3, (signal) => fetchCloudAsset(asset, signal)).catch(() => null);
+      if (file) return file;
+    }
+    throw Error("Conecte \xE0 internet para baixar.");
   }
   async function toggleCloudFavorite(id) {
     if (offlineJobs.has(id)) {
@@ -27007,8 +27126,12 @@
         offlineJobs.delete(id);
       }
       if (offlineCatalog) {
-        if (selected?.id === id) closeProject();
-        projects = projects.filter((project) => project.id !== id);
+        const latest = lastCatalog?.projects?.find((project) => project.id === id);
+        projects = projects.flatMap((project) => project.id !== id ? [project] : latest ? [latest] : []);
+        if (selected?.id === id) {
+          if (latest) openProject(latest);
+          else closeProject();
+        }
       }
       renderCards();
       updateFavorite();
@@ -27083,6 +27206,7 @@
       downloadBusy.delete(id);
       renderCards();
       updateDownload();
+      applyUpdate();
     }
   }
   startCloudAccess();
