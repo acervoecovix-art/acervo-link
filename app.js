@@ -26224,7 +26224,7 @@
     const number = (project) => Number(code(project).match(/[0-9]+$/)?.[0] ?? -1);
     return [...projects2].sort((a, b) => number(b) - number(a) || code(a).localeCompare(code(b), "pt-BR"));
   }
-  var appVersion = "0.0.42";
+  var appVersion = "0.0.44";
   var cloudUrl = "https://bwpdybwvaleeirxexdks.supabase.co";
   var publicKey2 = "sb_publishable_9XE96kSmkMVKgdOIxrnzvw_on764Ebn";
   var accessToken;
@@ -26625,8 +26625,8 @@
     }
     return data;
   }
-  async function checkCloudDevice(recordAccess) {
-    const query = recordAccess ? "?action=device&access=1" : "?action=device";
+  async function checkCloudDevice(recordAccess, askCatalog) {
+    const query = "?action=device" + (recordAccess ? "&access=1" : "") + (askCatalog ? "&catalog=1" : "");
     for (let attempt = 0; attempt < 2; attempt++) {
       const controller = new AbortController();
       const timeout = setTimeout(() => controller.abort(), 6e3);
@@ -26646,6 +26646,13 @@
     const element = document.createElement(tag);
     element.textContent = text;
     return element;
+  }
+  var refreshCatalogNow = async () => "";
+  var catalogInterval = 55e3;
+  function isListBusy() {
+    if (downloadBusy.size || offlineJobs.size) return true;
+    if (selected) return false;
+    return !!$("search").value.trim() || document.activeElement === $("search") || !$("category-options").hidden;
   }
   async function startCloudAccess() {
     if (location.pathname.endsWith("/admin.html") || new URLSearchParams(location.hash.slice(1)).get("type") === "recovery") {
@@ -26683,6 +26690,9 @@
     let shown = false;
     let pendingCode = "";
     let catalogPending = true;
+    let catalogShown = "";
+    let catalogAsked = 0;
+    let catalogWaiting = false;
     const lock = () => {
       if (!shown) return;
       closeProject();
@@ -26700,14 +26710,19 @@
           await recordDeviceLease(state);
         }
         if (shown) {
-          if (offline !== offlineCatalog || catalogPending && !offline) {
-            await reloadCloudCatalog(offline);
-            catalogPending = offline;
+          const returned = catalogPending;
+          const changed = !offline && (state.catalog ? state.catalog !== catalogShown : returned);
+          catalogWaiting = changed && !returned && offline === offlineCatalog && isListBusy();
+          if (!catalogWaiting && (offline !== offlineCatalog || changed)) {
+            await reloadCloudCatalog(offline, !returned);
+            if (!offline) catalogShown = state.catalog || "";
           }
+          catalogPending = offline;
         } else {
           await prepareApp(offline);
           shown = true;
           catalogPending = offline;
+          catalogShown = offline ? "" : state.catalog || "";
           const profileButton = $("profile-open");
           profile.name = state.name || "Meu acesso";
           profileButton.textContent = profile.name;
@@ -26768,7 +26783,9 @@
         const recordAccess = accessPending && !document.hidden;
         if (recordAccess) accessPending = false;
         let state;
-        const check2 = checkCloudDevice(recordAccess);
+        const askCatalog = !shown || catalogPending || catalogWaiting || offlineCatalog || Date.now() - catalogAsked >= catalogInterval;
+        if (askCatalog) catalogAsked = Date.now();
+        const check2 = checkCloudDevice(recordAccess, askCatalog);
         try {
           if (!shown) {
             const slow = await Promise.race([
@@ -26802,6 +26819,23 @@
       } finally {
         checking = false;
       }
+    }
+    refreshCatalogNow = async () => {
+      const offlineText = "Sem internet. A lista \xE9 a do \xFAltimo acesso.";
+      if (!navigator.onLine) return offlineText;
+      for (let wait = 0; checking && wait < 150; wait++) await new Promise((resolve) => setTimeout(resolve, 100));
+      const list = () => JSON.stringify(projects);
+      const before = list();
+      catalogPending = true;
+      await refresh();
+      if (!shown) return "";
+      if (catalogPending || offlineCatalog) return "N\xE3o deu para atualizar. Confira a internet e tente de novo.";
+      return list() === before ? "A lista j\xE1 est\xE1 em dia." : "Lista atualizada.";
+    };
+    for (const type of ["input", "blur"]) {
+      $("search").addEventListener(type, () => setTimeout(() => {
+        if (catalogWaiting && !isListBusy()) void refresh();
+      }));
     }
     check.onclick = refresh;
     form.onsubmit = async (event) => {
@@ -27198,18 +27232,31 @@
     renderCards();
     updateConnection();
   }
-  async function reloadCloudCatalog(offline) {
+  function keepListPosition(draw) {
+    const cards = () => [...$("cards").children];
+    const first = !selected && window.scrollY > 40 ? cards().find((card) => card.getBoundingClientRect().bottom > 0) : null;
+    const top = first?.getBoundingClientRect().top;
+    draw();
+    if (!first) return;
+    const same = cards().find((card) => card.dataset.projectId === first.dataset.projectId);
+    if (same) window.scrollBy(0, same.getBoundingClientRect().top - top);
+  }
+  var goneNotice = "Este projeto saiu do ar. Quando voc\xEA voltar, ele n\xE3o estar\xE1 mais na lista.";
+  async function reloadCloudCatalog(offline, quiet = false) {
     const describe = () => JSON.stringify([offlineCatalog, projects, [...saved]]);
     const before = describe();
     await loadCloudCatalog(offline);
-    if (before !== describe()) showCloudCatalog();
+    if (before !== describe()) keepListPosition(showCloudCatalog);
     if (!selected || offline) {
       updateDownload();
       return;
     }
     const current = projects.find((p) => p.id === selected.id);
-    pendingProject = current && current.documentDate !== selected.documentDate ? current : null;
-    if (!current) message("Este projeto n\xE3o est\xE1 mais no acervo.");
+    const revised = current && current.documentDate !== selected.documentDate;
+    pendingProject = revised && !quiet ? current : null;
+    if (!current) message(goneNotice);
+    else if (revised && quiet) message("Saiu uma publica\xE7\xE3o nova deste projeto (revis\xE3o " + current.revision + "). Volte \xE0 lista e abra de novo para ver.");
+    else if ($("message").textContent === goneNotice) message();
     updateDownload();
     showPendingProject();
   }
@@ -27455,5 +27502,74 @@
     sync();
   }
   setupAndroidBack();
+  function setupPullToRefresh() {
+    const distance = 70;
+    const badge = document.createElement("div");
+    badge.className = "pull-status";
+    badge.hidden = true;
+    badge.setAttribute("aria-hidden", "true");
+    document.body.append(badge);
+    let start = null;
+    let pulled = 0;
+    let updating = false;
+    const show = (text, offset) => {
+      badge.textContent = text;
+      badge.classList.toggle("ready", offset >= distance);
+      badge.style.transform = "translate(-50%," + (Math.min(offset, distance) - 60) + "px)";
+      badge.hidden = false;
+    };
+    const cancel = () => {
+      start = null;
+      pulled = 0;
+      if (!updating) badge.hidden = true;
+    };
+    document.addEventListener("touchstart", (event) => {
+      cancel();
+      if (updating || event.touches.length !== 1 || window.scrollY > 0 || selected || $("catalog").hidden || document.querySelector("dialog[open]")) return;
+      start = { x: event.touches[0].clientX, y: event.touches[0].clientY };
+    }, { passive: true });
+    document.addEventListener("touchmove", (event) => {
+      if (!start) return;
+      const x = event.touches[0].clientX - start.x;
+      const y = event.touches[0].clientY - start.y;
+      if (event.touches.length !== 1 || window.scrollY > 0 || !pulled && (y < 0 || Math.abs(x) > Math.abs(y))) {
+        cancel();
+        return;
+      }
+      if (y < 8) {
+        if (pulled) {
+          pulled = 0;
+          badge.hidden = true;
+        }
+        return;
+      }
+      if (event.cancelable) event.preventDefault();
+      pulled = y * 0.6;
+      show(pulled >= distance ? "Solte para atualizar" : "Puxe para atualizar", pulled);
+    }, { passive: false });
+    document.addEventListener("touchend", async () => {
+      const run = start && pulled >= distance;
+      cancel();
+      if (!run) return;
+      updating = true;
+      show("Atualizando\u2026", distance);
+      let text = "";
+      try {
+        text = await refreshCatalogNow();
+      } catch {
+        text = "N\xE3o deu para atualizar. Tente de novo.";
+      } finally {
+        updating = false;
+        badge.hidden = true;
+      }
+      if (!text || selected) return;
+      message(text);
+      setTimeout(() => {
+        if ($("message").textContent === text) message();
+      }, 4e3);
+    });
+    document.addEventListener("touchcancel", cancel);
+  }
+  setupPullToRefresh();
   startCloudAccess();
 })();

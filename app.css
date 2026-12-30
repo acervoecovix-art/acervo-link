@@ -116,3 +116,9 @@ footer{font-size:14px;text-align:center;color:#2f4657;padding-bottom:calc(20px +
 .result-line .text-button{font-size:14px;padding-left:0;padding-right:0}
 .result-line #result-count,.result-line .text-button{white-space:nowrap}
 @media(max-width:420px){.result-line,.result-line .text-button{font-size:13px}}
+
+/* 0.0.44: puxar a lista para baixo atualiza. */
+html,body{overscroll-behavior-y:contain}
+.pull-status{position:fixed;z-index:20;top:calc(76px + env(safe-area-inset-top));left:50%;padding:9px 16px;border-radius:999px;background:var(--navy);color:#fff;font-size:15px;font-weight:600;box-shadow:0 3px 12px #132d3e55;transform:translate(-50%,-80px);pointer-events:none;white-space:nowrap}
+.pull-status[hidden]{display:none}
+.pull-status.ready{background:#0b6b57}
